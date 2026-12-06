@@ -159,7 +159,14 @@ function collectDetailedErrors(details: Record<string, unknown>, prefix = ""): s
 	return parts;
 }
 
-/** Extract a concise error message from a failed Venice HTTP response. */
+function sanitizeErrorSnippet(text: string): string {
+	const singleLine = cleanText(text).replace(/\s+/g, " ").trim();
+	return singleLine.length > MAX_ERROR_SNIPPET_LENGTH
+		? `${singleLine.slice(0, MAX_ERROR_SNIPPET_LENGTH)}...`
+		: singleLine;
+}
+
+/** Extract a concise, terminal-safe error message from a failed Venice HTTP response. */
 export function extractVeniceErrorDetail(rawText: string): string {
 	const trimmed = rawText.trim();
 	if (!trimmed) return "";
@@ -168,33 +175,53 @@ export function extractVeniceErrorDetail(rawText: string): string {
 		if (isPlainObject(parsed)) {
 			const primary =
 				typeof parsed.error === "string" && parsed.error.trim()
-					? parsed.error.trim()
+					? cleanText(parsed.error).replace(/\s+/g, " ").trim()
 					: typeof parsed.message === "string" && parsed.message.trim()
-						? parsed.message.trim()
+						? cleanText(parsed.message).replace(/\s+/g, " ").trim()
 						: "";
 			const detailList = isPlainObject(parsed.details) ? collectDetailedErrors(parsed.details) : [];
-			const detailText = detailList.join("; ");
+			const detailText = cleanText(detailList.join("; ")).replace(/\s+/g, " ").trim();
 			if (primary && detailText && !primary.includes(detailText)) {
-				return `${primary} (${detailText})`;
+				return sanitizeErrorSnippet(`${primary} (${detailText})`);
 			}
-			if (primary) return primary;
-			if (detailText) return detailText;
+			if (primary) return sanitizeErrorSnippet(primary);
+			if (detailText) return sanitizeErrorSnippet(detailText);
 		}
 	} catch {
 		// Fall through to plain-text snippet (e.g. HTML from a gateway/proxy).
 	}
-	const singleLine = cleanText(trimmed).replace(/\s+/g, " ").trim();
-	return singleLine.length > MAX_ERROR_SNIPPET_LENGTH
-		? `${singleLine.slice(0, MAX_ERROR_SNIPPET_LENGTH)}...`
-		: singleLine;
+	return sanitizeErrorSnippet(trimmed);
 }
 
-async function formatVeniceHttpError(action: string, response: Response): Promise<string> {
+function abortOrTimeoutError(
+	action: string,
+	timeoutMs: number,
+	signal: AbortSignal | undefined,
+	timeout: AbortController,
+): Error | undefined {
+	if (signal?.aborted) {
+		return signal.reason instanceof Error ? signal.reason : new Error(`${action} cancelled`);
+	}
+	if (timeout.signal.aborted) {
+		return new Error(`${action} timed out after ${formatTimeout(timeoutMs)}`);
+	}
+	return undefined;
+}
+
+async function formatVeniceHttpError(
+	action: string,
+	response: Response,
+	signal: AbortSignal | undefined,
+	timeout: AbortController,
+	timeoutMs: number,
+): Promise<string> {
 	let rawText = "";
 	try {
 		rawText = await response.text();
 	} catch {
-		// Ignore body read failures; status code still identifies the failure.
+		const aborted = abortOrTimeoutError(action, timeoutMs, signal, timeout);
+		if (aborted) throw aborted;
+		// Ignore other body read failures; status code still identifies the failure.
 	}
 	const detail = extractVeniceErrorDetail(rawText);
 	return detail ? `${action} failed (HTTP ${response.status}): ${detail}` : `${action} failed (HTTP ${response.status})`;
@@ -241,48 +268,50 @@ export async function postVeniceAugmentJson(
 		timer.unref?.();
 		const requestSignal = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
 
-		let response: Response;
 		try {
-			response = await baseFetch(url, {
-				method: "POST",
-				headers,
-				body: requestBody,
-				signal: requestSignal,
-			});
-		} catch (error) {
-			if (signal?.aborted) {
-				throw signal.reason instanceof Error ? signal.reason : new Error(`${action} cancelled`);
+			let response: Response;
+			try {
+				response = await baseFetch(url, {
+					method: "POST",
+					headers,
+					body: requestBody,
+					signal: requestSignal,
+				});
+			} catch (error) {
+				const aborted = abortOrTimeoutError(action, timeoutMs, signal, timeout);
+				if (aborted) throw aborted;
+				throw new Error(`${action} failed: ${error instanceof Error ? error.message : String(error)}`);
 			}
-			if (timeout.signal.aborted) {
-				throw new Error(`${action} timed out after ${formatTimeout(timeoutMs)}`);
+
+			if (!response.ok) {
+				const aborted = abortOrTimeoutError(action, timeoutMs, signal, timeout);
+				if (aborted) throw aborted;
+				if (!outsideKey && key !== undefined) {
+					const next = nextKeyOnPaymentRequired(keyring, keys, key, response.status, true, signal);
+					if (next) {
+						await response.body?.cancel().catch(() => {});
+						key = next;
+						continue;
+					}
+				}
+				throw new Error(await formatVeniceHttpError(action, response, signal, timeout, timeoutMs));
 			}
-			throw new Error(`${action} failed: ${error instanceof Error ? error.message : String(error)}`);
+
+			let parsed: unknown;
+			try {
+				parsed = await response.json();
+			} catch {
+				const aborted = abortOrTimeoutError(action, timeoutMs, signal, timeout);
+				if (aborted) throw aborted;
+				throw new Error(`${action} failed: Venice returned invalid JSON`);
+			}
+			if (!isPlainObject(parsed)) {
+				throw new Error(`${action} failed: Venice returned an unexpected JSON response`);
+			}
+			return parsed;
 		} finally {
 			clearTimeout(timer);
 		}
-
-		if (!response.ok) {
-			if (!outsideKey && key !== undefined) {
-				const next = nextKeyOnPaymentRequired(keyring, keys, key, response.status, true, signal);
-				if (next) {
-					await response.body?.cancel().catch(() => {});
-					key = next;
-					continue;
-				}
-			}
-			throw new Error(await formatVeniceHttpError(action, response));
-		}
-
-		let parsed: unknown;
-		try {
-			parsed = await response.json();
-		} catch {
-			throw new Error(`${action} failed: Venice returned invalid JSON`);
-		}
-		if (!isPlainObject(parsed)) {
-			throw new Error(`${action} failed: Venice returned an unexpected JSON response`);
-		}
-		return parsed;
 	}
 }
 
@@ -446,7 +475,8 @@ export function renderAugmentCall(
 	context: AugmentRenderContext,
 ): Text {
 	const text = context.lastComponent instanceof Text ? context.lastComponent : new Text("", 0, 0);
-	const display = target ? theme.fg("accent", target) : theme.fg("dim", "...");
+	const sanitized = target === undefined ? "" : cleanText(target).replace(/\s+/g, " ").trim();
+	const display = sanitized ? theme.fg("accent", sanitized) : theme.fg("dim", "...");
 	text.setText(`${theme.fg("toolTitle", theme.bold(toolName))} ${display}`);
 	return text;
 }
@@ -485,7 +515,7 @@ export function renderAugmentTextResult<TDetails extends AugmentTextResultDetail
 
 	const rawText = firstTextBlock(result);
 	if (context.isError) {
-		text.setText(theme.fg("error", rawText || "Tool execution failed"));
+		text.setText(theme.fg("error", cleanText(rawText).trim() || "Tool execution failed"));
 		return text;
 	}
 
@@ -533,7 +563,8 @@ export function renderAugmentTextResult<TDetails extends AugmentTextResultDetail
 	if (details?.fullOutputPath) {
 		lines.push(theme.fg("muted", `Full output: ${details.fullOutputPath}`));
 	} else if (details?.fullOutputError) {
-		lines.push(theme.fg("warning", `Could not save full output: ${details.fullOutputError}`));
+		const sanitizedError = cleanText(details.fullOutputError).replace(/\s+/g, " ").trim();
+		lines.push(theme.fg("warning", `Could not save full output: ${sanitizedError}`));
 	}
 
 	text.setText(lines.join("\n"));

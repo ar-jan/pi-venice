@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it, type TestContext } from "node:test";
+import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
 import { InMemoryCredentialStore, type Provider } from "@earendil-works/pi-ai";
 import {
 	createAgentSession,
@@ -34,6 +36,24 @@ import {
 	type VeniceScrapeDetails,
 	type VeniceScrapeStructuredOutput,
 } from "../extensions/venice/scrape.ts";
+
+// Keep shell credentials out of key lists and assertion output.
+function keyEnvNames(): string[] {
+	return Object.keys(process.env).filter((name) => /^VENICE_API_KEY(?:_\d+)?$/i.test(name));
+}
+
+let savedKeyEnv: NodeJS.ProcessEnv;
+
+beforeEach(() => {
+	const names = keyEnvNames();
+	savedKeyEnv = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+	for (const name of names) delete process.env[name];
+});
+
+afterEach(() => {
+	for (const name of keyEnvNames()) delete process.env[name];
+	Object.assign(process.env, savedKeyEnv);
+});
 
 function fakeToolContext(
 	auth:
@@ -160,6 +180,18 @@ describe("augment helpers", () => {
 			"Invalid request parameters (url: Must be a valid URL)",
 		);
 		assert.equal(extractVeniceErrorDetail("<html>\n  502 Bad Gateway\n</html>"), "<html> 502 Bad Gateway </html>");
+		assert.equal(
+			extractVeniceErrorDetail(
+				JSON.stringify({
+					error: "Bad\u001b[31m\u0000\ninput",
+					details: { url: { _errors: ["bad\u0007\r\nvalue"] } },
+				}),
+			),
+			"Bad[31m input (url: bad value)",
+		);
+		const longError = extractVeniceErrorDetail(JSON.stringify({ error: "x".repeat(400) }));
+		assert.equal(longError.length, 303);
+		assert.ok(longError.endsWith("..."));
 	});
 
 	it("maps Venice cost object to Pi Usage only when present and valid", () => {
@@ -608,11 +640,98 @@ describe("venice_scrape tool", () => {
 		);
 	});
 
+	it("keeps timeout and cancellation active after response headers arrive while downloading the body", async (t) => {
+		let mode: "slow-ok" | "slow-error" | "abort-ok" = "slow-ok";
+		let headersFlushed!: () => void;
+		let waitForHeaders = new Promise<void>((resolve) => {
+			headersFlushed = resolve;
+		});
+		const timers = new Set<ReturnType<typeof setTimeout>>();
+
+		const server = createServer((req, res) => {
+			req.resume();
+			const status = mode === "slow-error" ? 502 : 200;
+			res.writeHead(status, { "content-type": "application/json" });
+			res.flushHeaders();
+			headersFlushed();
+			const delay = setTimeout(() => {
+				timers.delete(delay);
+				if (!res.destroyed) {
+					res.end(
+						status === 200
+							? JSON.stringify({ url: "https://example.com", content: "late", format: "markdown" })
+							: JSON.stringify({ error: "late error" }),
+					);
+				}
+			}, 400);
+			delay.unref();
+			timers.add(delay);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		t.after(async () => {
+			for (const timer of timers) clearTimeout(timer);
+			server.closeAllConnections?.();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+		});
+		const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+		const fastTimeoutTool = createVeniceScrapeTool({ keyring: new Keyring(), timeoutMs: 80 });
+		mode = "slow-ok";
+		await assert.rejects(
+			fastTimeoutTool.execute(
+				"call-1",
+				{ url: "https://example.com" },
+				undefined,
+				undefined,
+				fakeToolContext({ apiKey: "key-1", baseUrl }),
+			),
+			/timed out after 80ms/,
+		);
+
+		mode = "slow-error";
+		waitForHeaders = new Promise<void>((resolve) => {
+			headersFlushed = resolve;
+		});
+		await assert.rejects(
+			fastTimeoutTool.execute(
+				"call-2",
+				{ url: "https://example.com" },
+				undefined,
+				undefined,
+				fakeToolContext({ apiKey: "key-1", baseUrl }),
+			),
+			/timed out after 80ms/,
+		);
+
+		mode = "abort-ok";
+		waitForHeaders = new Promise<void>((resolve) => {
+			headersFlushed = resolve;
+		});
+		const controller = new AbortController();
+		const abortTool = createVeniceScrapeTool({ keyring: new Keyring(), timeoutMs: 5_000 });
+		const pending = abortTool.execute(
+			"call-3",
+			{ url: "https://example.com" },
+			controller.signal,
+			undefined,
+			fakeToolContext({ apiKey: "key-1", baseUrl }),
+		);
+		await waitForHeaders;
+		controller.abort(new Error("Cancelled during download"));
+		await assert.rejects(pending, /Cancelled during download/);
+	});
+
 	it("renders calls and results safely across partial, error, collapsed, and expanded states", () => {
 		const tool = createVeniceScrapeTool({ keyring: new Keyring() });
 
 		const partialCall = tool.renderCall!({} as never, plainTheme, fakeRenderContext());
 		assert.equal(renderText(partialCall), "venice_scrape ...");
+		const dirtyCall = tool.renderCall!(
+			{ url: "https://example.com/\u001b[31m\u0000foo\nbar" },
+			plainTheme,
+			fakeRenderContext(),
+		);
+		assert.equal(renderText(dirtyCall), "venice_scrape https://example.com/[31mfoo bar");
 		const fullCall = tool.renderCall!(
 			{ url: "https://example.com" },
 			plainTheme,
@@ -630,12 +749,12 @@ describe("venice_scrape tool", () => {
 		assert.equal(renderText(running), "Scraping...");
 
 		const errored = tool.renderResult!(
-			{ content: [{ type: "text", text: "HTTP 400: blocked" }], details: undefined as never },
+			{ content: [{ type: "text", text: "HTTP 400: \u001b[31mblocked\u0007" }], details: undefined as never },
 			{ expanded: false, isPartial: false },
 			plainTheme,
 			fakeRenderContext({ isError: true }),
 		);
-		assert.equal(renderText(errored), "HTTP 400: blocked");
+		assert.equal(renderText(errored), "HTTP 400: [31mblocked");
 
 		const doneResult = {
 			content: [{ type: "text" as const, text: "Scraped https://example.com\n\n# Hello\nWorld" }],
