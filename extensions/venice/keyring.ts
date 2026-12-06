@@ -346,7 +346,7 @@ function trackedAttemptOptions<TModel, T extends ProviderRequestOptions<TModel>>
 }
 
 /** Advance to the next candidate key after a 402 error, or reset when every key failed. */
-function nextKeyOnPaymentRequired(
+export function nextKeyOnPaymentRequired(
 	keyring: Keyring,
 	keys: readonly string[],
 	key: string,
@@ -470,7 +470,7 @@ function bearerToken(value: string | null): string | undefined {
  * Whether an `Authorization` header (or a `null` that suppresses it) decides the credential instead
  * of the resolved key. Switching `apiKey` would resend that same credential.
  */
-function authorizedOutsideKey(options: KeyedOptions | undefined): boolean {
+export function authorizedOutsideKey(options: KeyedOptions | undefined): boolean {
 	return authorizationHeaders(options?.headers).some(([, value]) => bearerToken(value) !== options?.apiKey);
 }
 

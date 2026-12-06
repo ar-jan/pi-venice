@@ -19,6 +19,8 @@
  *   (see request.ts).
  * - `/venice-refresh-models` refetches the catalog on demand and applies it to the current model
  *   (see refresh.ts).
+ * - Opt-in Venice Augment tools (`venice_scrape`; see augment.ts and scrape.ts) are registered
+ *   inactive (`defaultActive: false`) so users opt in via `defaultTools` or `--tools`.
  */
 
 import {
@@ -42,6 +44,7 @@ import {
 // stable entry point for API implementations.
 import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { VENICE_BASE_URL, VENICE_PROVIDER_ID } from "./augment.ts";
 import { borrowedSystemOne } from "./classify.ts";
 import {
 	candidateKeys,
@@ -56,9 +59,10 @@ import {
 } from "./keyring.ts";
 import { registerProviderWithRefreshCommand } from "./refresh.ts";
 import { VENICE_MAX_IMAGES_PER_REQUEST, withVeniceRequestDefaults } from "./request.ts";
+import { createVeniceScrapeTool } from "./scrape.ts";
 
-const PROVIDER_ID = "venice";
-const BASE_URL = "https://api.venice.ai/api/v1";
+const PROVIDER_ID = VENICE_PROVIDER_ID;
+const BASE_URL = VENICE_BASE_URL;
 const MODELS_TIMEOUT_MS = 15_000;
 /**
  * Shorter timeout for the optional beta decision catalog so a stalled `/models?type=decision`
@@ -523,6 +527,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	registerProviderWithRefreshCommand(pi, createVeniceProvider({ keyring, getRegistry: () => registry }));
+
+	pi.registerTool(createVeniceScrapeTool({ keyring }));
 
 	pi.registerCommand("venice-key", {
 		description: "Select the active Venice API key",

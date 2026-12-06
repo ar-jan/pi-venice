@@ -214,6 +214,7 @@ describe("/venice-refresh-models", () => {
 		let runCommand!: (args: string, ctx: unknown) => Promise<void>;
 		registerVenice({
 			on() {},
+			registerTool() {},
 			registerProvider: (provider: Provider) => models.setProvider(provider),
 			registerCommand(name: string, command: { handler: typeof runCommand }) {
 				if (name === "venice-refresh-models") runCommand = command.handler;

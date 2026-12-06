@@ -4,7 +4,7 @@
 
 ## Install
 
-Requires Pi 1.6.1 or later.
+Requires Pi 1.8.0 or later.
 
 ```bash
 pi install git:github.com/ar-jan/pi-venice
@@ -43,6 +43,7 @@ pi -p /venice-refresh-models
 - [Thinking](docs/thinking.md) — thinking levels, `off` support, and verified model lists
 - [Venice parameters](docs/venice-parameters.md) — per-model `venice_parameters` in `models.json`
 - [Requests](docs/requests.md) — prompt caching, Claude cache breakpoints, billed cost, image limits, and message handling
+- [Tools](docs/tools.md) — opt-in Venice Augment tools (`venice_scrape`) and `codemode` structured output
 
 ## Development
 

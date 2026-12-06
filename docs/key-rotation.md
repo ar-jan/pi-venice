@@ -51,8 +51,8 @@ remembered for the process lifetime, so later requests go straight to the workin
 key fails, the next request returns to your selected key, or the primary when none is selected.
 Restart Pi to retry the primary key after topping it up.
 
-Rotation applies to [decision model](models.md#decision-models) requests the same way it does to
-chat requests.
+Rotation applies to [decision model](models.md#decision-models) and [Venice tool](tools.md)
+requests the same way it does to chat requests.
 
 Only the HTTP status counts, never the error text: an error that mentions a balance or 402, such as
 one inside a response that has already started streaming, does not switch keys. Rotation needs Pi

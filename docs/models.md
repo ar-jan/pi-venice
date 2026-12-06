@@ -52,8 +52,9 @@ For a Venice-compatible gateway, set `providers.venice.baseUrl` in `~/.pi/agent/
 }
 ```
 
-Pi uses that base URL for chat and decision requests, and catalog discovery requests
-`/models?type=text` and `/models?type=decision` under the same URL.
+Pi uses that base URL for chat and decision requests, catalog discovery requests
+`/models?type=text` and `/models?type=decision` under the same URL, and [Venice tools](tools.md)
+use it (along with any `providers.venice.headers`) for `/augment/*` requests.
 
 ## Decision models
 

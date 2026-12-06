@@ -69,6 +69,7 @@ describe("catalog refresh", () => {
 		registerVenice({
 			on() {},
 			registerCommand() {},
+			registerTool() {},
 			registerProvider(provider: Provider) {
 				registry.registerProvider(provider);
 			},
@@ -109,6 +110,7 @@ describe("catalog refresh", () => {
 		registerVenice({
 			on() {},
 			registerCommand() {},
+			registerTool() {},
 			registerProvider(provider: Provider) {
 				registry.registerProvider(provider);
 			},
@@ -136,6 +138,7 @@ describe("catalog refresh", () => {
 		registerVenice({
 			on() {},
 			registerCommand() {},
+			registerTool() {},
 			registerProvider(provider: Provider) {
 				registry.registerProvider(provider);
 			},
@@ -164,6 +167,7 @@ describe("catalog refresh", () => {
 		registerVenice({
 			on() {},
 			registerCommand() {},
+			registerTool() {},
 			registerProvider(provider: Provider) {
 				registry.registerProvider(provider);
 			},
@@ -229,6 +233,7 @@ describe("catalog refresh", () => {
 		registerVenice({
 			on() {},
 			registerCommand() {},
+			registerTool() {},
 			registerProvider(provider: Provider) {
 				registry.registerProvider(provider);
 			},
@@ -284,6 +289,7 @@ describe("catalog refresh", () => {
 		registerVenice({
 			on() {},
 			registerCommand() {},
+			registerTool() {},
 			registerProvider(provider: Provider) {
 				registry.registerProvider(provider);
 			},
