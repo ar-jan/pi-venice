@@ -2,7 +2,7 @@
 
 `pi-venice` registers optional agent tools backed by Venice AI's `/augment/*` endpoints. Tools are
 registered **inactive by default** (`defaultActive: false`) so they do not spend credits or send
-URLs outside your machine unless you opt in.
+URLs or queries outside your machine unless you opt in.
 
 They work with any active model in Pi (Venice or otherwise) as long as a Venice API key is
 configured.
@@ -14,14 +14,14 @@ Add the tools you want to `defaultTools` in `~/.pi/agent/settings.json` (or a pr
 
 ```json
 {
-  "defaultTools": ["+venice_scrape"]
+  "defaultTools": ["+venice_search", "+venice_scrape"]
 }
 ```
 
 Or enable them for a single run with `--tools`:
 
 ```bash
-pi --tools +venice_scrape
+pi --tools +venice_search,+venice_scrape
 ```
 
 You can also use an explicit allowlist with a glob, for example:
@@ -57,14 +57,43 @@ Compared with setting `venice_parameters.enable_web_scraping: true` in `models.j
 URLs, keeps the scraped markdown in the transcript (and temp file when truncated), and works with
 non-Venice chat models.
 
+## `venice_search`
+
+Searches the web through Venice's [`POST /augment/search`](https://docs.venice.ai/api-reference/endpoint/augment/search)
+endpoint and returns structured results (title, URL, snippet, and date).
+
+- **Input:** `{ query, limit?, search_provider? }`
+  - `query` — required search query (1–400 characters after trimming).
+  - `limit` — optional integer from 1 to 20 (Venice defaults to 10).
+  - `search_provider` — optional `"brave"` (default, Zero Data Retention), `"google"` (anonymized
+    through Venice's infrastructure), or `"exa"` (Zero Data Retention).
+  Invalid inputs are rejected locally before any request is sent to Venice.
+- **Output:** A numbered markdown list preceded by a
+  `Search results for "<query>" (<count> results, untrusted web content)` header. Control characters
+  other than newlines and tabs are removed.
+- **Truncation:** Model-facing output is truncated with Pi's `truncateHead` to 2,000 lines or 50 KB
+  (whichever is hit first). When truncated, the full formatted results are written to a temp
+  `search-results.md` file and its path is included so the model can read further with `read`.
+- **Errors:** Non-402 HTTP errors (such as 400, 429, or 500) are surfaced directly and never retried
+  automatically.
+- **Annotations:** Marked `{ readOnlyHint: true, openWorldHint: true }` for permission extensions.
+- **Billing & privacy:** Each call sends the query to Venice and is a separate billed request
+  (Venice currently lists `/augment/search` as experimental at $0.01 per request). Unlike chat
+  completions, Venice does not currently return a `cost` field on `/augment/search` responses; if
+  Venice adds one, Pi's session cost totals will include it automatically.
+
+Compared with setting `venice_parameters.enable_web_search` in `models.json` (see
+[Venice parameters](venice-parameters.md)), `venice_search` lets the model choose the query, result
+limit, and search provider explicitly, keeps the search results in the transcript, and works with
+non-Venice chat models.
+
 ## Codemode
 
-Once enabled, `venice_scrape` is also callable from Pi's `codemode` scripts as
-`tools.venice_scrape({ url })`, grouped under the `venice_augment` namespace (aliases `venice`,
-`augment`).
+Once enabled, Venice Augment tools are also callable from Pi's `codemode` scripts under the
+`venice_augment` namespace (aliases `venice`, `augment`), resolving to typed structured output
+instead of raw formatted text:
 
-In `codemode`, `tools.venice_scrape({ url })` resolves to typed structured output instead of raw
-formatted text:
+`tools.venice_scrape({ url })`:
 
 ```ts
 {
@@ -76,7 +105,24 @@ formatted text:
 }
 ```
 
-When `venice_scrape` is inactive (the default), it is not callable from `codemode` scripts either.
+`tools.venice_search({ query, limit?, search_provider? })`:
+
+```ts
+{
+  query: string;
+  results: Array<{
+    title: string;
+    url: string;
+    content: string;
+    date: string;            // empty string when unavailable
+  }>;                        // capped at 1 MiB serialized JSON
+  truncated: boolean;
+  full_output_path?: string; // temp search-results.md path when truncated
+  full_output_error?: string;
+}
+```
+
+When a tool is inactive (the default), it is not callable from `codemode` scripts either.
 
 ## Auth, key rotation, and custom gateways
 

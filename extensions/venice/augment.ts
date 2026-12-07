@@ -1,6 +1,6 @@
 /**
- * Shared foundation for Venice AI `/augment/*` tools (`venice_scrape`, and future `venice_search`
- * and `venice_parse`).
+ * Shared foundation for Venice AI `/augment/*` tools (`venice_scrape`, `venice_search`, and future
+ * `venice_parse`).
  *
  * - Auth & gateway: resolves credentials, custom `headers`, and `baseUrl` through Pi's model
  *   registry (`getProviderAuth("venice")` + `getProvider("venice")?.baseUrl`), so `models.json`
@@ -86,7 +86,7 @@ export interface AugmentRequestOptions {
 	fetch?: typeof globalThis.fetch;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const proto = Object.getPrototypeOf(value);
 	return proto === Object.prototype || proto === null;
@@ -503,7 +503,11 @@ export function renderAugmentTextResult<TDetails extends AugmentTextResultDetail
 	{ expanded, isPartial }: ToolRenderResultOptions,
 	theme: Theme,
 	context: AugmentRenderContext,
-	labels: { running: string; empty: string },
+	labels: {
+		running: string;
+		empty: string;
+		formatSummary?: (details: TDetails | undefined, theme: Theme) => string | undefined;
+	},
 ): Text {
 	const text = context.lastComponent instanceof Text ? context.lastComponent : new Text("", 0, 0);
 	const details = result.details;
@@ -527,15 +531,18 @@ export function renderAugmentTextResult<TDetails extends AugmentTextResultDetail
 		return text;
 	}
 
-	const parts: string[] = [];
-	if (typeof details?.totalBytes === "number") {
-		parts.push(theme.fg("success", formatSize(details.totalBytes)));
+	let summary = labels.formatSummary?.(details, theme);
+	if (!summary) {
+		const parts: string[] = [];
+		if (typeof details?.totalBytes === "number") {
+			parts.push(theme.fg("success", formatSize(details.totalBytes)));
+		}
+		if (typeof details?.totalLines === "number") {
+			const unit = details.totalLines === 1 ? "line" : "lines";
+			parts.push(theme.fg("muted", `${details.totalLines} ${unit}`));
+		}
+		summary = parts.length > 0 ? parts.join(theme.fg("dim", " · ")) : theme.fg("success", "Done");
 	}
-	if (typeof details?.totalLines === "number") {
-		const unit = details.totalLines === 1 ? "line" : "lines";
-		parts.push(theme.fg("muted", `${details.totalLines} ${unit}`));
-	}
-	let summary = parts.length > 0 ? parts.join(theme.fg("dim", " · ")) : theme.fg("success", "Done");
 	if (details?.truncation?.truncated) {
 		summary += theme.fg("warning", " (truncated)");
 	}

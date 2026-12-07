@@ -19,8 +19,9 @@
  *   (see request.ts).
  * - `/venice-refresh-models` refetches the catalog on demand and applies it to the current model
  *   (see refresh.ts).
- * - Opt-in Venice Augment tools (`venice_scrape`; see augment.ts and scrape.ts) are registered
- *   inactive (`defaultActive: false`) so users opt in via `defaultTools` or `--tools`.
+ * - Opt-in Venice Augment tools (`venice_scrape`, `venice_search`; see augment.ts, scrape.ts, and
+ *   search.ts) are registered inactive (`defaultActive: false`) so users opt in via `defaultTools`
+ *   or `--tools`.
  */
 
 import {
@@ -60,6 +61,7 @@ import {
 import { registerProviderWithRefreshCommand } from "./refresh.ts";
 import { VENICE_MAX_IMAGES_PER_REQUEST, withVeniceRequestDefaults } from "./request.ts";
 import { createVeniceScrapeTool } from "./scrape.ts";
+import { createVeniceSearchTool } from "./search.ts";
 
 const PROVIDER_ID = VENICE_PROVIDER_ID;
 const BASE_URL = VENICE_BASE_URL;
@@ -529,6 +531,7 @@ export default function (pi: ExtensionAPI) {
 	registerProviderWithRefreshCommand(pi, createVeniceProvider({ keyring, getRegistry: () => registry }));
 
 	pi.registerTool(createVeniceScrapeTool({ keyring }));
+	pi.registerTool(createVeniceSearchTool({ keyring }));
 
 	pi.registerCommand("venice-key", {
 		description: "Select the active Venice API key",
