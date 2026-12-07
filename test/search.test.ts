@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
-import { InMemoryCredentialStore, type Provider } from "@earendil-works/pi-ai";
+import { InMemoryCredentialStore, type JsonObject, type Provider, validateToolArguments } from "@earendil-works/pi-ai";
 import {
 	createAgentSession,
 	DefaultResourceLoader,
@@ -23,6 +23,7 @@ import registerVenice from "../extensions/venice/index.ts";
 import { Keyring } from "../extensions/venice/keyring.ts";
 import {
 	createVeniceSearchTool,
+	prepareSearchArguments,
 	truncateStructuredResults,
 	validateSearchInput,
 	VENICE_SEARCH_MAX_QUERY_LENGTH,
@@ -136,6 +137,49 @@ describe("validateSearchInput", () => {
 			query: "venice",
 			search_provider: "exa",
 		});
+	});
+
+	it("counts Unicode code points for the 400-character limit to match JSON Schema", () => {
+		const emojiAtLimit = `${"a".repeat(VENICE_SEARCH_MAX_QUERY_LENGTH - 1)}😀`;
+		assert.equal(emojiAtLimit.length, VENICE_SEARCH_MAX_QUERY_LENGTH + 1);
+		assert.deepEqual(validateSearchInput({ query: emojiAtLimit }), { query: emojiAtLimit });
+
+		const emojiOverLimit = `${"a".repeat(VENICE_SEARCH_MAX_QUERY_LENGTH)}😀`;
+		assert.throws(() => validateSearchInput({ query: emojiOverLimit }), /at most 400 characters/);
+	});
+
+	it("agrees with Pi's prepareArguments + validateToolArguments path on emoji and trailing whitespace", () => {
+		const tool = createVeniceSearchTool({ keyring: new Keyring() });
+		assert.equal(tool.prepareArguments, prepareSearchArguments);
+		const piTool = { name: tool.name, description: tool.description, parameters: tool.parameters };
+
+		const runPiValidation = (rawArgs: JsonObject) => {
+			const prepared = tool.prepareArguments!(rawArgs);
+			return validateToolArguments(piTool, {
+				type: "toolCall",
+				id: "call-1",
+				name: tool.name,
+				arguments: prepared as unknown as JsonObject,
+			});
+		};
+
+		const emojiAtLimit = `${"a".repeat(VENICE_SEARCH_MAX_QUERY_LENGTH - 1)}😀`;
+		const validatedEmoji = runPiValidation({ query: emojiAtLimit });
+		assert.deepEqual(validatedEmoji, { query: emojiAtLimit });
+		assert.deepEqual(validateSearchInput(validatedEmoji as Record<string, unknown>), { query: emojiAtLimit });
+
+		const paddedAtLimit = `${"a".repeat(VENICE_SEARCH_MAX_QUERY_LENGTH)} `;
+		const validatedPadded = runPiValidation({ query: paddedAtLimit });
+		assert.deepEqual(validatedPadded, { query: "a".repeat(VENICE_SEARCH_MAX_QUERY_LENGTH) });
+		assert.deepEqual(validateSearchInput(validatedPadded as Record<string, unknown>), {
+			query: "a".repeat(VENICE_SEARCH_MAX_QUERY_LENGTH),
+		});
+
+		assert.throws(() => runPiValidation({ query: "   " }), /minLength|at least 1/);
+		assert.throws(
+			() => runPiValidation({ query: `${"a".repeat(VENICE_SEARCH_MAX_QUERY_LENGTH)}😀` }),
+			/at most 400/,
+		);
 	});
 
 	it("rejects empty, whitespace-only, or overly long queries", () => {
@@ -472,6 +516,48 @@ describe("venice_search tool", () => {
 				/invalid search response/,
 			);
 		}
+	});
+
+	it("bounds huge echoed queries and sanitizes fallback queries when the gateway omits query", async () => {
+		const ctx = fakeToolContext();
+		const hugeQuery = "q".repeat(65_536);
+
+		const hugeEchoTool = createVeniceSearchTool({
+			keyring: new Keyring(),
+			fetch: async () => Response.json({ query: hugeQuery, results: [] }),
+		});
+		const hugeResult = await hugeEchoTool.execute("call-1", { query: "short" }, undefined, undefined, ctx);
+		const hugeText = (hugeResult.content[0] as { type: "text"; text: string }).text;
+		const hugeStructured = hugeResult.structuredContent as VeniceSearchStructuredOutput;
+		const hugeDetails = hugeResult.details as VeniceSearchDetails;
+
+		assert.equal(hugeStructured.query.length, VENICE_SEARCH_MAX_QUERY_LENGTH);
+		assert.ok(hugeStructured.query.endsWith("..."));
+		assert.equal(hugeDetails.query, hugeStructured.query);
+		assert.ok(Buffer.byteLength(hugeText, "utf8") < 1024);
+
+		const updates: Array<{ content: Array<{ type: string; text?: string }>; details: VeniceSearchDetails }> = [];
+		const omittedQueryTool = createVeniceSearchTool({
+			keyring: new Keyring(),
+			fetch: async () => Response.json({ results: [] }),
+		});
+		const dirtyRequestQuery = "hello\u001b[31m\u0000\nworld\u0007";
+		const omittedResult = await omittedQueryTool.execute(
+			"call-2",
+			{ query: dirtyRequestQuery },
+			undefined,
+			(update) => updates.push(update as (typeof updates)[number]),
+			ctx,
+		);
+		const omittedText = (omittedResult.content[0] as { type: "text"; text: string }).text;
+		const omittedStructured = omittedResult.structuredContent as VeniceSearchStructuredOutput;
+		const omittedDetails = omittedResult.details as VeniceSearchDetails;
+
+		assert.equal(updates[0]?.details.query, "hello[31m world");
+		assert.equal(updates[0]?.content[0]?.text, 'Searching "hello[31m world"...');
+		assert.equal(omittedStructured.query, "hello[31m world");
+		assert.equal(omittedDetails.query, "hello[31m world");
+		assert.equal(omittedText, 'Search results for "hello[31m world" (untrusted web content)\n\n(no results)');
 	});
 
 	it("truncates long search results, spills to search-results.md, and bounds structured output", async (t) => {

@@ -112,15 +112,42 @@ function cleanSingleLine(value: string): string {
 	return cleanText(value).replace(/\s+/g, " ").trim();
 }
 
+function codePointLength(value: string): number {
+	let count = 0;
+	for (const _ of value) count++;
+	return count;
+}
+
+function normalizeDisplayQuery(value: string): string {
+	const cleaned = cleanSingleLine(value);
+	if (codePointLength(cleaned) <= VENICE_SEARCH_MAX_QUERY_LENGTH) return cleaned;
+	return `${Array.from(cleaned).slice(0, VENICE_SEARCH_MAX_QUERY_LENGTH - 3).join("")}...`;
+}
+
 function isSearchProvider(value: unknown): value is VeniceSearchProvider {
 	return typeof value === "string" && (VENICE_SEARCH_PROVIDERS as readonly string[]).includes(value);
 }
 
 /**
+ * Trim `query` before Pi's schema validation so padding around a valid query matches
+ * `validateSearchInput` (e.g. a 400-character query with trailing whitespace passes `maxLength: 400`,
+ * while a whitespace-only query fails `minLength: 1`).
+ */
+export function prepareSearchArguments(args: unknown): VeniceSearchInput {
+	if (!isPlainObject(args) || typeof args.query !== "string") {
+		return args as VeniceSearchInput;
+	}
+	const trimmed = args.query.trim();
+	if (trimmed === args.query) return args as VeniceSearchInput;
+	return { ...args, query: trimmed } as VeniceSearchInput;
+}
+
+/**
  * Validate and normalize `venice_search` arguments before touching auth or HTTP.
  *
- * Trims surrounding whitespace on `query` and omits optional fields when not provided so Venice's
- * own defaults (`limit: 10`, `search_provider: "brave"`) apply.
+ * Trims surrounding whitespace on `query`, checks Unicode code-point length to match JSON Schema
+ * `maxLength`, and omits optional fields when not provided so Venice's own defaults (`limit: 10`,
+ * `search_provider: "brave"`) apply.
  */
 export function validateSearchInput(params: {
 	query?: unknown;
@@ -134,7 +161,7 @@ export function validateSearchInput(params: {
 	if (query.length === 0) {
 		throw new Error("Invalid search query: query must be a non-empty string");
 	}
-	if (query.length > VENICE_SEARCH_MAX_QUERY_LENGTH) {
+	if (codePointLength(query) > VENICE_SEARCH_MAX_QUERY_LENGTH) {
 		throw new Error(`Invalid search query: query must be at most ${VENICE_SEARCH_MAX_QUERY_LENGTH} characters`);
 	}
 
@@ -181,7 +208,9 @@ function parseSearchResponse(
 		throw new Error("Searching the web failed: Venice returned an invalid search response");
 	}
 
-	const query = typeof payload.query === "string" ? cleanSingleLine(payload.query) || fallbackQuery : fallbackQuery;
+	const safeFallback = normalizeDisplayQuery(fallbackQuery);
+	const returnedQuery = typeof payload.query === "string" ? normalizeDisplayQuery(payload.query) : "";
+	const query = returnedQuery || safeFallback;
 	const results: VeniceSearchResultItem[] = [];
 
 	for (const entry of payload.results) {
@@ -287,7 +316,7 @@ export function truncateStructuredResults(
 
 function formatSearchCallTarget(args: Record<string, unknown> | undefined): string | undefined {
 	if (typeof args?.query !== "string") return undefined;
-	const query = cleanSingleLine(args.query);
+	const query = normalizeDisplayQuery(args.query);
 	if (!query) return undefined;
 
 	const meta: string[] = [];
@@ -331,15 +360,17 @@ export function createVeniceSearchTool(
 		],
 		parameters: veniceSearchParamsSchema,
 		outputSchema: veniceSearchOutputSchema,
+		prepareArguments: prepareSearchArguments,
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const validated = validateSearchInput(params);
 			const endpoint = await resolveVeniceEndpoint(ctx.modelRegistry);
+			const displayRequestQuery = normalizeDisplayQuery(validated.query);
 
 			onUpdate?.({
-				content: [{ type: "text", text: `Searching "${validated.query}"...` }],
+				content: [{ type: "text", text: `Searching "${displayRequestQuery}"...` }],
 				details: {
-					query: validated.query,
+					query: displayRequestQuery,
 					...(validated.search_provider ? { searchProvider: validated.search_provider } : {}),
 					status: "running",
 				},
