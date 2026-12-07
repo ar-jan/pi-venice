@@ -64,10 +64,20 @@ endpoint and returns structured results (title, URL, snippet, and date).
 
 - **Input:** `{ query, limit?, search_provider? }`
   - `query` — required search query (1–400 characters after trimming).
-  - `limit` — optional integer from 1 to 20 (Venice defaults to 10).
-  - `search_provider` — optional `"brave"` (default, Zero Data Retention), `"google"` (anonymized
-    through Venice's infrastructure), or `"exa"` (Zero Data Retention).
+  - `limit` — optional integer from 1 to 20 (Venice defaults to 10; ignored by `google`, which
+    always returns 5 results).
+  - `search_provider` — optional `"brave"` (default), `"google"`, or `"exa"`.
   Invalid inputs are rejected locally before any request is sent to Venice.
+- **Choosing a provider:** All three cost the same per search, but return different content (see
+  Venice's [Web Search and Scraping](https://docs.venice.ai/guides/tools/web-retrieval) and
+  [Benchmarking Web Search Providers](https://docs.venice.ai/learn/search-provider-benchmark)
+  guides):
+
+  | Provider | Privacy | Returned content | Good fit |
+  | --- | --- | --- | --- |
+  | `exa` | Zero Data Retention (ZDR) | Up to `limit` concise, query-matched passages | Coding, release notes, APIs/identifiers, and technical research |
+  | `brave` *(default)* | Zero Data Retention (ZDR) | Concise, query-matched extracts | News, everyday lookups, and finding official URLs to scrape |
+  | `google` | Anonymized (proxied via Venice) | Always 5 results, mostly full page text from the top of each page (or a short snippet when scraping is blocked) | Reading page text without a separate scrape (slower and ~3.6× more tokens) |
 - **Output:** A numbered markdown list preceded by a
   `Search results for "<query>" (<count> results, untrusted web content)` header. Control characters
   other than newlines and tabs are removed.
