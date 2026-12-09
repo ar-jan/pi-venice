@@ -10,8 +10,9 @@
  *   Pi `classifier` models using Pi's built-in TypeSafe System One client (`POST /systemone`),
  *   available through codemode `models.classify` and `ctx.modelRegistry.classify`. They do not appear
  *   in `/model`, and Venice accepts PNG/JPEG images only (no WebP) for them.
- * - Every model name is marked "(private)" or "(anonymized)" after Venice's privacy tier, plus
- *   "TEE" for models that run in an attested enclave.
+ * - Every model carries a Pi `label` with Venice's privacy tier ("private" or "anonymized"), plus
+ *   "TEE" for models that run in an attested enclave and "deprecated YYYY-MM-DD" when scheduled for
+ *   removal, keeping `name` clean for `/model`, `/scoped-models`, and `--list-models`.
  * - Requests disable Venice's own system prompt, carry a per-session `prompt_cache_key`, turn
  *   thinking off with `venice_parameters.disable_thinking` on the models verified to honor it, and
  *   place Claude cache breakpoints on the system prompt and the last turn (see request.ts).
@@ -238,12 +239,19 @@ function usd(price: VenicePrice | undefined): number {
 	return typeof price?.usd === "number" ? price.usd : 0;
 }
 
-function modelTags(spec: NonNullable<VeniceModel["model_spec"]>, removesAt: string | undefined): string[] {
+function modelLabel(spec: NonNullable<VeniceModel["model_spec"]>, removesAt: string | undefined): string {
 	const privacy = spec.privacy === "private" ? "private" : "anonymized";
 	const tags: string[] = [privacy];
 	if (spec.capabilities?.supportsTeeAttestation) tags.push("TEE");
 	if (removesAt) tags.push(`deprecated ${removesAt.slice(0, 10)}`);
-	return tags;
+	return tags.join(" · ");
+}
+
+function compareModels(
+	a: { id: string; name: string; label?: string },
+	b: { id: string; name: string; label?: string },
+): number {
+	return a.name.localeCompare(b.name) || (a.label ?? "").localeCompare(b.label ?? "") || a.id.localeCompare(b.id);
 }
 
 function modelCost(pricing: NonNullable<VeniceModel["model_spec"]>["pricing"]): Model<"openai-completions">["cost"] {
@@ -280,14 +288,14 @@ export function toPiModel(model: VeniceModel): Model<"openai-completions"> | und
 	// E2EE-capable models stay. Venice runs them in TEE-only mode unless a request carries its E2EE
 	// headers (`X-Venice-TEE-*`) with client-encrypted messages, which this provider never sends: the
 	// model runs in an attested enclave, but the request reaches Venice as plaintext like any other.
-	// Their names are therefore tagged "TEE" below, never "E2EE". The extension does not verify the
+	// Their labels are therefore tagged "TEE" below, never "E2EE". The extension does not verify the
 	// enclave's attestation itself; the tag reflects Venice's catalog.
 
 	const now = Date.now();
 	const removesAt = spec.deprecation?.removesAt ?? spec.deprecation?.date;
 	if (removesAt && Date.parse(removesAt) <= now) return undefined;
 
-	const tags = modelTags(spec, removesAt);
+	const label = modelLabel(spec, removesAt);
 	const pricing = spec.pricing ?? {};
 	const thinking = thinkingConfig(model);
 	const { contextWindow, maxTokens } = modelLimits(spec);
@@ -296,7 +304,8 @@ export function toPiModel(model: VeniceModel): Model<"openai-completions"> | und
 
 	return {
 		id: model.id,
-		name: `${spec.name ?? model.id} (${tags.join(", ")})`,
+		name: spec.name ?? model.id,
+		label,
 		api: "openai-completions",
 		provider: PROVIDER_ID,
 		baseUrl: BASE_URL,
@@ -350,7 +359,7 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 	const removesAt = spec.deprecation?.removesAt ?? spec.deprecation?.date;
 	if (removesAt && Date.parse(removesAt) <= now) return undefined;
 
-	const tags = modelTags(spec, removesAt);
+	const label = modelLabel(spec, removesAt);
 	const contextWindow =
 		spec.maxTotalTokens && spec.maxTotalTokens > 0
 			? spec.maxTotalTokens
@@ -370,7 +379,8 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 	return {
 		type: "classifier",
 		id: model.id,
-		name: `${spec.name ?? model.id} (${tags.join(", ")})`,
+		name: spec.name ?? model.id,
+		label,
 		api: "typesafe-system-one",
 		provider: PROVIDER_ID,
 		baseUrl: BASE_URL,
@@ -426,7 +436,7 @@ async function fetchVeniceModels(
 		entries
 			.map(toPiModel)
 			.filter((model): model is Model<"openai-completions"> => model !== undefined)
-			.sort((a, b) => a.name.localeCompare(b.name)),
+			.sort(compareModels),
 	);
 	if (!includeDecisions) return textPromise;
 
@@ -445,7 +455,7 @@ async function fetchVeniceModels(
 			entries
 				.map(toPiClassifierModel)
 				.filter((model): model is ClassifierModel<"typesafe-system-one"> => model !== undefined)
-				.sort((a, b) => a.name.localeCompare(b.name)),
+				.sort(compareModels),
 		)
 		.catch((error) => {
 			if (signal.aborted) throw error;

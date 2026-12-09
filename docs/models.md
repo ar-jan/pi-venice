@@ -5,8 +5,11 @@
 Models are fetched from Venice's live catalog (`GET /models?type=text`), limited to models that
 support tool calling, and cached in `models-store.json`.
 
-- Every model name is marked `(private)` or `(anonymized)` after Venice's privacy tier, plus `TEE`
-  for models that run in an attested enclave, e.g. `GLM 5.3 Flash (private, TEE)`.
+- Every model carries a Pi `label` with Venice's privacy tier (`private` or `anonymized`), plus
+  `TEE` for models that run in an attested enclave and `deprecated YYYY-MM-DD` when scheduled for
+  removal, e.g. `e2ee-glm-5-3-flash · private · TEE`. Pi displays labels next to models in
+  `/model`, `/scoped-models`, and `/model` completion, and matches them in model search and
+  `--list-models`.
 - Venice's E2EE-capable models are included and run in TEE-only mode (see [TEE models](#tee-models)).
 - One catalog model is left out because its tool calling fails on every request:
   `e2ee-qwen3-vl-30b-a3b-p` (see [TEE models](#tee-models)).
@@ -78,7 +81,7 @@ computing) with remote attestation. The same model ID serves two modes: E2EE, wh
 encrypts its messages to the enclave and sends Venice's `X-Venice-TEE-*` headers, and TEE-only, an
 ordinary request. This extension does not implement the E2EE protocol, so it always uses TEE-only
 mode: inference runs in the enclave, but prompts reach the Venice API as plaintext, as with any other
-model. The names are therefore tagged `TEE`, never `E2EE`; the IDs keep Venice's `e2ee-` prefix. The
+model. Their labels are therefore tagged `TEE`, never `E2EE`; the IDs keep Venice's `e2ee-` prefix. The
 extension does not check the enclave's attestation itself (Venice serves it at
 `GET /tee/attestation`); the tag reflects Venice's catalog.
 

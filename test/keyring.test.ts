@@ -360,7 +360,8 @@ describe("withClassifierKeyRotation", () => {
 	const classifierModel: ClassifierModel<"typesafe-system-one"> = {
 		type: "classifier",
 		id: "jev-latest",
-		name: "Jev (System One) (anonymized)",
+		name: "Jev (System One)",
+		label: "anonymized",
 		api: "typesafe-system-one",
 		provider: "venice",
 		baseUrl: "https://api.venice.ai/api/v1",
