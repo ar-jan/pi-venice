@@ -12,7 +12,8 @@
  *   in `/model`, and Venice accepts PNG/JPEG images only (no WebP) for them.
  * - Every model carries a Pi `label` with Venice's privacy tier ("private" or "anonymized"), plus
  *   "TEE" for models that run in an attested enclave and "deprecated YYYY-MM-DD" when scheduled for
- *   removal, keeping `name` clean for `/model`, `/scoped-models`, and `--list-models`.
+ *   removal, keeping `name` clean while `/model`, `/scoped-models`, `/model` completion, and
+ *   `--list-models` display or match the label.
  * - Requests disable Venice's own system prompt, carry a per-session `prompt_cache_key`, turn
  *   thinking off with `venice_parameters.disable_thinking` on the models verified to honor it, and
  *   place Claude cache breakpoints on the system prompt and the last turn (see request.ts).
@@ -239,19 +240,47 @@ function usd(price: VenicePrice | undefined): number {
 	return typeof price?.usd === "number" ? price.usd : 0;
 }
 
-function modelLabel(spec: NonNullable<VeniceModel["model_spec"]>, removesAt: string | undefined): string {
+type DeprecationStatus = { removed: true } | { removed: false; tag?: string };
+
+function parseDeprecation(
+	deprecation: NonNullable<VeniceModel["model_spec"]>["deprecation"],
+	now: number,
+): DeprecationStatus {
+	const raw =
+		(typeof deprecation?.removesAt === "string" && deprecation.removesAt.trim()) ||
+		(typeof deprecation?.date === "string" && deprecation.date.trim()) ||
+		undefined;
+	if (!raw) return { removed: false };
+	const parsed = Date.parse(raw);
+	if (!Number.isFinite(parsed)) return { removed: false, tag: "deprecated" };
+	if (parsed <= now) return { removed: true };
+	return { removed: false, tag: `deprecated ${new Date(parsed).toISOString().slice(0, 10)}` };
+}
+
+function modelDisplayName(spec: NonNullable<VeniceModel["model_spec"]>, fallbackId: string): string {
+	const name = typeof spec.name === "string" ? spec.name.trim() : "";
+	return name || fallbackId;
+}
+
+function modelLabel(spec: NonNullable<VeniceModel["model_spec"]>, deprecationTag: string | undefined): string {
 	const privacy = spec.privacy === "private" ? "private" : "anonymized";
 	const tags: string[] = [privacy];
 	if (spec.capabilities?.supportsTeeAttestation) tags.push("TEE");
-	if (removesAt) tags.push(`deprecated ${removesAt.slice(0, 10)}`);
-	return tags.join(" · ");
+	if (deprecationTag) tags.push(deprecationTag);
+	return tags.join(", ");
 }
+
+const MODEL_COLLATOR = new Intl.Collator("en");
 
 function compareModels(
 	a: { id: string; name: string; label?: string },
 	b: { id: string; name: string; label?: string },
 ): number {
-	return a.name.localeCompare(b.name) || (a.label ?? "").localeCompare(b.label ?? "") || a.id.localeCompare(b.id);
+	return (
+		MODEL_COLLATOR.compare(a.name, b.name) ||
+		MODEL_COLLATOR.compare(a.label ?? "", b.label ?? "") ||
+		MODEL_COLLATOR.compare(a.id, b.id)
+	);
 }
 
 function modelCost(pricing: NonNullable<VeniceModel["model_spec"]>["pricing"]): Model<"openai-completions">["cost"] {
@@ -279,6 +308,7 @@ function modelCost(pricing: NonNullable<VeniceModel["model_spec"]>["pricing"]): 
 }
 
 export function toPiModel(model: VeniceModel): Model<"openai-completions"> | undefined {
+	if (!model || typeof model.id !== "string" || !model.id.trim()) return undefined;
 	const spec = model.model_spec;
 	const caps = spec?.capabilities;
 	if (!spec || !caps) return undefined;
@@ -291,11 +321,10 @@ export function toPiModel(model: VeniceModel): Model<"openai-completions"> | und
 	// Their labels are therefore tagged "TEE" below, never "E2EE". The extension does not verify the
 	// enclave's attestation itself; the tag reflects Venice's catalog.
 
-	const now = Date.now();
-	const removesAt = spec.deprecation?.removesAt ?? spec.deprecation?.date;
-	if (removesAt && Date.parse(removesAt) <= now) return undefined;
+	const deprecation = parseDeprecation(spec.deprecation, Date.now());
+	if (deprecation.removed) return undefined;
 
-	const label = modelLabel(spec, removesAt);
+	const label = modelLabel(spec, deprecation.tag);
 	const pricing = spec.pricing ?? {};
 	const thinking = thinkingConfig(model);
 	const { contextWindow, maxTokens } = modelLimits(spec);
@@ -304,7 +333,7 @@ export function toPiModel(model: VeniceModel): Model<"openai-completions"> | und
 
 	return {
 		id: model.id,
-		name: spec.name ?? model.id,
+		name: modelDisplayName(spec, model.id),
 		label,
 		api: "openai-completions",
 		provider: PROVIDER_ID,
@@ -350,16 +379,16 @@ export function toPiModel(model: VeniceModel): Model<"openai-completions"> | und
  * `images`, both without the opt-in header.
  */
 export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesafe-system-one"> | undefined {
+	if (!model || typeof model.id !== "string" || !model.id.trim()) return undefined;
 	const spec = model.model_spec;
 	if (!spec) return undefined;
 	if (model.type !== undefined && model.type !== "decision") return undefined;
 	if (spec.offline) return undefined;
 
-	const now = Date.now();
-	const removesAt = spec.deprecation?.removesAt ?? spec.deprecation?.date;
-	if (removesAt && Date.parse(removesAt) <= now) return undefined;
+	const deprecation = parseDeprecation(spec.deprecation, Date.now());
+	if (deprecation.removed) return undefined;
 
-	const label = modelLabel(spec, removesAt);
+	const label = modelLabel(spec, deprecation.tag);
 	const contextWindow =
 		spec.maxTotalTokens && spec.maxTotalTokens > 0
 			? spec.maxTotalTokens
@@ -379,7 +408,7 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 	return {
 		type: "classifier",
 		id: model.id,
-		name: spec.name ?? model.id,
+		name: modelDisplayName(spec, model.id),
 		label,
 		api: "typesafe-system-one",
 		provider: PROVIDER_ID,

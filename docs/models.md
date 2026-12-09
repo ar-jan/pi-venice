@@ -7,9 +7,12 @@ support tool calling, and cached in `models-store.json`.
 
 - Every model carries a Pi `label` with Venice's privacy tier (`private` or `anonymized`), plus
   `TEE` for models that run in an attested enclave and `deprecated YYYY-MM-DD` when scheduled for
-  removal, e.g. `e2ee-glm-5-3-flash · private · TEE`. Pi displays labels next to models in
-  `/model`, `/scoped-models`, and `/model` completion, and matches them in model search and
-  `--list-models`.
+  removal, e.g. `e2ee-glm-5-3-flash · private, TEE`. Pi shows labels in `/model`, `/scoped-models`,
+  and `/model` completion, and matches them in `/model`, `/scoped-models`, and `--list-models`
+  search. Name-only views such as the Ctrl+P switch notice show only `name` (the status footer
+  shows the full model ID, e.g. `e2ee-glm-5-3-flash`). `--model` and `enabledModels` patterns match
+  model IDs and display names, not labels, so reference models by ID (e.g.
+  `venice/e2ee-glm-5-3-flash`) rather than by tag.
 - Venice's E2EE-capable models are included and run in TEE-only mode (see [TEE models](#tee-models)).
 - One catalog model is left out because its tool calling fails on every request:
   `e2ee-qwen3-vl-30b-a3b-p` (see [TEE models](#tee-models)).
