@@ -28,6 +28,7 @@ import {
 	validateSearchInput,
 	VENICE_SEARCH_MAX_QUERY_LENGTH,
 	VENICE_SEARCH_TOOL_NAME,
+	veniceSearchOutputSchema,
 	veniceSearchParamsSchema,
 	type VeniceSearchDetails,
 	type VeniceSearchResultItem,
@@ -745,6 +746,7 @@ describe("Pi session integration for venice_search", () => {
 		assert.equal(toolInfo.exposure, "direct");
 		assert.deepEqual(toolInfo.namespace, VENICE_AUGMENT_NAMESPACE);
 		assert.deepEqual(toolInfo.annotations, AUGMENT_ANNOTATIONS);
+		assert.deepEqual(toolInfo.outputSchema, veniceSearchOutputSchema);
 		assert.equal(session.getActiveToolNames().includes(VENICE_SEARCH_TOOL_NAME), false);
 		assert.equal(session.getCallableToolNames().includes(VENICE_SEARCH_TOOL_NAME), false);
 	});

@@ -99,9 +99,11 @@ non-Venice chat models.
 
 ## Codemode
 
-Once enabled, Venice Augment tools are also callable from Pi's `codemode` scripts under the
-`venice_augment` namespace (aliases `venice`, `augment`), resolving to typed structured output
-instead of raw formatted text:
+In Pi 1.9.0+, run `return await api("venice")` in a `codemode` script to see descriptions and
+TypeScript signatures for the enabled tools in the `venice_augment` namespace (aliases `venice`,
+`augment`). This lookup does not send a request to Venice.
+
+Tool calls resolve to structured output instead of raw formatted text:
 
 `tools.venice_scrape({ url })`:
 

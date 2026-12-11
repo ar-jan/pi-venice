@@ -33,6 +33,7 @@ import {
 	createVeniceScrapeTool,
 	validateScrapeUrl,
 	VENICE_SCRAPE_TOOL_NAME,
+	veniceScrapeOutputSchema,
 	type VeniceScrapeDetails,
 	type VeniceScrapeStructuredOutput,
 } from "../extensions/venice/scrape.ts";
@@ -832,6 +833,7 @@ describe("Pi session integration for venice_scrape", () => {
 		assert.equal(toolInfo.exposure, "direct");
 		assert.deepEqual(toolInfo.namespace, VENICE_AUGMENT_NAMESPACE);
 		assert.deepEqual(toolInfo.annotations, AUGMENT_ANNOTATIONS);
+		assert.deepEqual(toolInfo.outputSchema, veniceScrapeOutputSchema);
 		assert.equal(session.getActiveToolNames().includes(VENICE_SCRAPE_TOOL_NAME), false);
 		assert.equal(session.getCallableToolNames().includes(VENICE_SCRAPE_TOOL_NAME), false);
 	});
