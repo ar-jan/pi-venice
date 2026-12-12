@@ -48,6 +48,7 @@ import type {
 	ProviderStreams,
 	SamplingParams,
 	StreamOptions,
+	TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { observeUsage, type UsageObservation, withVeniceUsage } from "./usage.ts";
 import { isPlainObject } from "./wire.ts";
@@ -80,6 +81,9 @@ export interface VeniceRequestContext {
 	cacheBreakpoints?: boolean;
 	/** Images allowed across the request; defaults to VENICE_MAX_IMAGES_PER_REQUEST. */
 	maxImagesPerRequest?: number;
+	maxImagesPerMessage?: number;
+	/** Pi also encodes images from tool results as user messages on the wire. */
+	lastMessageRole?: TranscriptContext["messages"][number]["role"];
 	/** The model's `compat.promptCacheKeyMode`; "disabled" omits `prompt_cache_key`. */
 	promptCacheKeyMode?: OpenAICompletionsCompat["promptCacheKeyMode"];
 }
@@ -219,6 +223,12 @@ function isImagePart(part: unknown): boolean {
 	return isPlainObject(part) && (part.type === "image_url" || part.type === "image");
 }
 
+function countImages(content: unknown[]): number {
+	let count = 0;
+	for (const part of content) if (isImagePart(part)) count++;
+	return count;
+}
+
 /** The number of oldest images to omit so that at most `maxImages` remain. */
 export function imagesToOmit(total: number, maxImages: number): number {
 	if (total <= maxImages) return 0;
@@ -226,8 +236,21 @@ export function imagesToOmit(total: number, maxImages: number): number {
 	return Math.min(total, Math.ceil((total - maxImages) / block) * block);
 }
 
+/** Copy an oversized message's content, marking exactly which images were omitted. */
+function omitOldest(content: unknown[], count: number, text: string): unknown[] {
+	const copy = content.slice();
+	for (let i = 0; i < copy.length && count > 0; i++) {
+		if (!isImagePart(copy[i])) continue;
+		copy[i] = { type: "text", text };
+		count--;
+	}
+	return copy;
+}
+
 /**
- * Replace the oldest images with a text placeholder so at most `maxImages` remain.
+ * Apply the per-message cap before counting images toward the request limit. Reject an
+ * oversized new attachment locally rather than silently answering on a subset. Older turns
+ * and grouped tool results must remain replayable, even after switching to a smaller model.
  *
  * Dropping exactly the overflow would turn a different image into a placeholder each time a new one
  * arrives. That image sits early in the transcript, so the prefix would change and nearly the whole
@@ -236,29 +259,45 @@ export function imagesToOmit(total: number, maxImages: number): number {
  * stays cacheable, until the next block is needed. Between `maxImages - block + 1` and `maxImages`
  * images are sent. Messages and content arrays are copied on write; the input is not mutated.
  */
-function limitImages(messages: unknown[], maxImages: number): unknown[] {
+function limitImages(messages: unknown[], context: VeniceRequestContext): unknown[] {
+	const maxImages = context.maxImagesPerRequest ?? VENICE_MAX_IMAGES_PER_REQUEST;
+	const perMessage = context.maxImagesPerMessage ?? Infinity;
+	let result = messages;
 	let total = 0;
-	for (const message of messages) {
-		if (isPlainObject(message) && Array.isArray(message.content)) {
-			for (const part of message.content) if (isImagePart(part)) total++;
-		}
-	}
-	let remaining = imagesToOmit(total, maxImages);
-	if (remaining === 0) return messages;
-
-	const placeholder = { type: "text", text: `(image omitted: Venice accepts at most ${maxImages} images per request)` };
-	const result = [...messages];
-	for (let i = 0; i < messages.length && remaining > 0; i++) {
+	let attached = 0;
+	for (let i = 0; i < messages.length; i++) {
 		const message = messages[i];
 		if (!isPlainObject(message) || !Array.isArray(message.content)) continue;
-		let content: unknown[] | undefined;
-		for (let j = 0; j < message.content.length && remaining > 0; j++) {
-			if (!isImagePart(message.content[j])) continue;
-			content ??= [...message.content];
-			content[j] = { ...placeholder };
-			remaining--;
+		const count = countImages(message.content);
+		if (i === messages.length - 1 && message.role === "user" && context.lastMessageRole !== "toolResult") {
+			const limit = Math.min(perMessage, maxImages);
+			if (count > limit) {
+				throw new Error(
+					`Venice: ${count} images attached. Send at most ${limit} per message or choose another model.`,
+				);
+			}
+			attached = count;
 		}
-		if (content) result[i] = { ...message, content };
+		if (count > perMessage) {
+			const text = `(image omitted: Venice model limit of ${perMessage} per message)`;
+			if (result === messages) result = messages.slice();
+			result[i] = { ...message, content: omitOldest(message.content, count - perMessage, text) };
+		}
+		total += Math.min(count, perMessage);
+	}
+
+	// Block eviction must not eat into the latest user attachments on small request caps.
+	let remaining = Math.min(imagesToOmit(total, maxImages), total - attached);
+	if (remaining === 0) return result;
+	if (result === messages) result = messages.slice();
+	const text = `(image omitted: Venice accepts at most ${maxImages} images per request)`;
+	for (let i = 0; i < result.length && remaining > 0; i++) {
+		const message = result[i];
+		if (!isPlainObject(message) || !Array.isArray(message.content)) continue;
+		const count = Math.min(countImages(message.content), remaining);
+		if (!count) continue;
+		result[i] = { ...message, content: omitOldest(message.content, count, text) };
+		remaining -= count;
 	}
 	return result;
 }
@@ -286,8 +325,7 @@ export function applyVeniceDefaults(payload: unknown, context: VeniceRequestCont
 	const messages = body.messages;
 	if (Array.isArray(messages)) {
 		const clean = withoutNullBytes(messages);
-		const maxImages = context.maxImagesPerRequest ?? VENICE_MAX_IMAGES_PER_REQUEST;
-		const limited = Array.isArray(clean) ? limitImages(clean, maxImages) : clean;
+		const limited = Array.isArray(clean) ? limitImages(clean, context) : clean;
 		if (limited !== messages) body = { ...body, messages: limited };
 	}
 
@@ -326,6 +364,7 @@ function veniceParameterLayers(
 
 function withDefaults<T extends StreamOptions>(
 	options: T | undefined,
+	transcript: TranscriptContext,
 	layers: readonly unknown[],
 	disableThinking: boolean,
 	observation: UsageObservation,
@@ -341,6 +380,8 @@ function withDefaults<T extends StreamOptions>(
 				disableThinking,
 				cacheBreakpoints: usesExplicitCacheBreakpoints(model),
 				maxImagesPerRequest: model.inputLimits?.images?.maxPerRequest,
+				maxImagesPerMessage: model.inputLimits?.images?.maxPerMessage,
+				lastMessageRole: transcript.messages?.at(-1)?.role,
 				promptCacheKeyMode: (model as Model<"openai-completions">).compat?.promptCacheKeyMode,
 			});
 			// Extension `before_provider_request` hooks arrive here and see the prepared body.
@@ -370,7 +411,7 @@ export function withVeniceRequestDefaults(api: ProviderStreams, clamp: ClampThin
 			const level = clamp(model, options?.reasoningEffort ?? "off");
 			const layers = veniceParameterLayers(model, level, options?.samplingParams);
 			const observation: UsageObservation = { writes: 0 };
-			const prepared = withDefaults(options, layers, thinkingOff(model, level), observation);
+			const prepared = withDefaults(options, context, layers, thinkingOff(model, level), observation);
 			// Unlike streamSimple, the raw adapter clamps sampling layers but not the wire effort.
 			// Leave an omitted effort unset so models without off still use their own default.
 			if (options?.reasoningEffort !== undefined) prepared.reasoningEffort = level === "off" ? undefined : level;
@@ -380,11 +421,8 @@ export function withVeniceRequestDefaults(api: ProviderStreams, clamp: ClampThin
 			const level = clamp(model, options?.reasoning ?? "off");
 			const layers = veniceParameterLayers(model, level, options?.samplingParams);
 			const observation: UsageObservation = { writes: 0 };
-			return withVeniceUsage(
-				api.streamSimple(model, context, withDefaults(options, layers, thinkingOff(model, level), observation)),
-				model,
-				observation,
-			);
+			const prepared = withDefaults(options, context, layers, thinkingOff(model, level), observation);
+			return withVeniceUsage(api.streamSimple(model, context, prepared), model, observation);
 		},
 	};
 }

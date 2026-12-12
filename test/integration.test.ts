@@ -394,6 +394,50 @@ describe("request body through the real adapter", () => {
 		assert.equal(toolResult.content, "ELFbinarytail");
 	});
 
+	it("rejects oversized new attachments locally, but lets the next turn replay that history", async () => {
+		const model = catalogModel("single-image", { supportsVision: true, supportsMultipleImages: false });
+		const api = veniceApi(new Keyring());
+		const context: Context = {
+			messages: [{
+				role: "user",
+				timestamp: 1,
+				content: [
+					{ type: "image", data: "AAAA", mimeType: "image/png" },
+					{ type: "image", data: "BBBB", mimeType: "image/png" },
+				],
+			}],
+		};
+		const { message } = await run(api, model, context, { apiKey: "key-1" });
+		assert.equal(message.stopReason, "error");
+		assert.match(message.errorMessage!, /2 images attached.*at most 1 per message/);
+		assert.equal(received.length, 0);
+
+		context.messages.push({ role: "user", content: "Use just the last image", timestamp: 2 });
+		await run(api, model, context, { apiKey: "key-1" });
+		assert.deepEqual(messagesSent()[0]!.content, [
+			{ type: "text", text: "(image omitted: Venice model limit of 1 per message)" },
+			{ type: "image_url", image_url: { url: "data:image/png;base64,BBBB" } },
+		]);
+	});
+
+	it("limits grouped tool images even though Pi sends them in a user message", async () => {
+		const model = catalogModel("vision", { supportsVision: true, maxImages: 2 });
+		const context = toolLoopContext(model, "screenshots");
+		const result = context.messages.at(-1)!;
+		assert.equal(result.role, "toolResult");
+		for (const data of ["AAAA", "BBBB", "CCCC"]) result.content.push({ type: "image", data, mimeType: "image/png" });
+		const { message } = await run(veniceApi(new Keyring()), model, context, { apiKey: "key-1" });
+		assert.equal(message.stopReason, "stop");
+		const sent = messagesSent().at(-1)!;
+		assert.equal(sent.role, "user");
+		assert.ok(Array.isArray(sent.content));
+		assert.deepEqual(sent.content.slice(-3), [
+			{ type: "text", text: "(image omitted: Venice model limit of 2 per message)" },
+			{ type: "image_url", image_url: { url: "data:image/png;base64,BBBB" } },
+			{ type: "image_url", image_url: { url: "data:image/png;base64,CCCC" } },
+		]);
+	});
+
 	it("advertises the request image limit and omits the oldest images over it", async () => {
 		const model = catalogModel("vision-model", { supportsVision: true, supportsMultipleImages: true, maxImages: 10 });
 		assert.deepEqual(model.inputLimits, { images: { maxPerMessage: 10, maxPerRequest: 64 } });

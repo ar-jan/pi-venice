@@ -206,6 +206,30 @@ describe("image limit", () => {
 		);
 	});
 
+	it("caps history per message before counting toward the request limit", () => {
+		const messages = [
+			{ role: "user", content: [image(0), { type: "text", text: "keep" }, image(1), image(2)] },
+			{ role: "user", content: [image(3), image(4)] },
+		];
+		const snapshot = structuredClone(messages);
+		const result = messagesOf(applyVeniceDefaults(body({ messages }), { maxImagesPerRequest: 4, maxImagesPerMessage: 2 }));
+		assert.deepEqual(imagesIn(result), [image(1), image(2), image(3), image(4)]);
+		assert.deepEqual(result[0]!.content[0], { type: "text", text: "(image omitted: Venice model limit of 2 per message)" });
+		assert.deepEqual(result[0]!.content[1], { type: "text", text: "keep" });
+		assert.equal(result[1], messages[1]);
+		assert.deepEqual(messages, snapshot);
+	});
+
+	it("protects new attachments when an eviction block would remove them", () => {
+		const messages = [
+			{ role: "user", content: [image(0)] },
+			{ role: "user", content: [image(1), image(2)] },
+		];
+		const result = messagesOf(applyVeniceDefaults(body({ messages }), { maxImagesPerRequest: 2 }));
+		assert.deepEqual(result[0]!.content, [omitted(2)]);
+		assert.equal(result[1], messages[1]);
+	});
+
 	it("leaves a request within the limit by reference", () => {
 		const messages = Array.from({ length: 64 }, (_, i) => ({ role: "user", content: [image(i)] }));
 		const result = messagesOf(applyVeniceDefaults(body({ messages }), {}));

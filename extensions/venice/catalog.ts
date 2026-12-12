@@ -201,7 +201,7 @@ export function toPiModel(model: VeniceModel): Model<"openai-completions"> | und
 			? {
 					inputLimits: {
 						images: {
-							...(maxImages ? { maxPerMessage: maxImages } : {}),
+							...(maxImages && Number.isSafeInteger(maxImages) && maxImages > 0 ? { maxPerMessage: maxImages } : {}),
 							maxPerRequest: VENICE_MAX_IMAGES_PER_REQUEST,
 						},
 					},
