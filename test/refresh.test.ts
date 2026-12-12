@@ -378,6 +378,16 @@ describe("/venice-refresh-models", () => {
 		assert.equal(test.notifications[0]?.message, "Venice catalog refreshed: 1 model, no changes.");
 	});
 
+	it("ignores property order and a verified toggle's JSON cache round trip", async () => {
+		const fresh = model("grok-4-20", { efforts: ["low", "high"] });
+		const cached = JSON.parse(JSON.stringify(fresh));
+		cached.cost = Object.fromEntries(Object.entries(cached.cost).reverse());
+		const test = harness({ cached: [cached], fetched: [fresh], current: cached });
+		await test.run();
+		assert.deepEqual(test.setModelCalls, []);
+		assert.match(test.notifications[0]!.message, /no changes/);
+	});
+
 	it("leaves a model from another provider alone", async () => {
 		const other = { ...model("a", { input: 5 }), provider: "openai" };
 		const test = harness({ cached: [model("a")], fetched: [model("a", { input: 9 })], current: other });

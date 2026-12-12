@@ -11,6 +11,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isDeepStrictEqual } from "node:util";
 import {
 	type AnyModel,
 	clampThinkingLevel,
@@ -50,10 +51,6 @@ function report(ctx: ExtensionCommandContext, message: string, level: NotifyLeve
 	else console.error(message);
 }
 
-function sameModel(a: AnyModel, b: AnyModel): boolean {
-	return JSON.stringify(a) === JSON.stringify(b);
-}
-
 function modelKey(model: AnyModel): string {
 	return `${getModelType(model)}\0${model.id}`;
 }
@@ -90,7 +87,7 @@ export function describeCatalogChange(before: readonly AnyModel[], after: readon
 	for (const model of after) {
 		const old = previous.get(modelKey(model));
 		if (!old) added.push(modelLabel(model));
-		else if (!sameModel(old, model)) updated.push(modelLabel(model));
+		else if (!isDeepStrictEqual(old, model)) updated.push(modelLabel(model));
 	}
 	const removed = before.filter((model) => !current.has(modelKey(model))).map(modelLabel);
 	const byId = (a: string, b: string) => a.localeCompare(b);
@@ -128,7 +125,7 @@ async function applyToCurrentModel(
 	if (!refreshed) {
 		return [`The current model ${current.id} is no longer offered by Venice; choose another with /model.`];
 	}
-	if (sameModel(current, refreshed)) return [];
+	if (isDeepStrictEqual(current, refreshed)) return [];
 
 	const previousLevel = pi.getThinkingLevel();
 	if (!(await pi.setModel(refreshed))) return [];

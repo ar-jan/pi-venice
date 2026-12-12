@@ -71,17 +71,20 @@ export function thinkingConfig(id: string, caps: VeniceCapabilities): Pick<Model
 	const acceptsNone =
 		(options.includes("none") && honorsNoneEffort(caps)) ||
 		(hasEffort && NONE_EFFORT_MODELS.has(id));
-	const off = acceptsNone ? "none" : DISABLE_THINKING_MODELS.has(id) ? undefined : null;
+	// Omit an unset toggle rather than emitting off: undefined, so a JSON cache round trip
+	// leaves the model structurally unchanged for /venice-refresh-models.
+	const map: ThinkingLevelMap = {};
+	if (acceptsNone) map.off = "none";
+	else if (!DISABLE_THINKING_MODELS.has(id)) map.off = null;
 	if (!hasEffort && !acceptsNone) {
 		// Missing, unknown or unusable efforts (e.g. only "none" in TEE mode): keep the
 		// model default selectable, without asking Venice for an unsupported wire value.
 		return {
 			reasoning: true,
 			supportsReasoningEffort: false,
-			thinkingLevelMap: { off, minimal: null, low: null, high: null },
+			thinkingLevelMap: { ...map, minimal: null, low: null, high: null },
 		};
 	}
-	const map: ThinkingLevelMap = { off };
 	for (const level of EFFORT_LEVELS) {
 		map[level] = options.includes(level) ? level : null;
 	}
