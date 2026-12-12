@@ -307,6 +307,29 @@ describe("request body through the real adapter", () => {
 		assert.deepEqual(body.venice_parameters, { include_venice_system_prompt: false });
 	});
 
+	it("uses the same clamped effort and parameter layer on both streaming paths", async () => {
+		const model = catalogModel("limited-efforts", {
+			supportsReasoning: true,
+			supportsReasoningEffort: true,
+			reasoningEffortOptions: ["low", "high"],
+		});
+		model.samplingParamsByThinkingLevel = { high: { venice_parameters: { strip_thinking_response: true } } };
+		const api = veniceApi(new Keyring());
+		const options = { apiKey: "key-1", reasoningEffort: "medium" as const };
+		const context = normalizeContext(userContext());
+		await api.stream(model, context, options).result();
+		await run(api, model, userContext(), { apiKey: "key-1", reasoning: "medium" });
+		assert.equal(options.reasoningEffort, "medium");
+		assert.equal(received.length, 2);
+		for (const { body } of received) {
+			assert.equal(body.reasoning_effort, "high");
+			assert.deepEqual(body.venice_parameters, { include_venice_system_prompt: false, strip_thinking_response: true });
+		}
+
+		await api.stream(model, context, { apiKey: "key-1" }).result();
+		assert.equal("reasoning_effort" in received[2]!.body, false);
+	});
+
 	it("merges user venice_parameters layers with the defaults", async () => {
 		const model = {
 			...kimi(),

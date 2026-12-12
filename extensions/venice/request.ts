@@ -57,6 +57,7 @@ import type {
 	Model,
 	ModelThinkingLevel,
 	OpenAICompletionsCompat,
+	OpenAICompletionsOptions,
 	ProviderEnv,
 	ProviderStreams,
 	SamplingParams,
@@ -527,17 +528,15 @@ function thinkingOff(model: Model<Api>, level: ModelThinkingLevel): boolean {
 export function withVeniceRequestDefaults(api: ProviderStreams, clamp: ClampThinkingLevel): ProviderStreams {
 	return {
 		...api,
-		stream: (model, context, options) => {
-			// The completions adapter reads `reasoningEffort`; pi uses "off" when it is unset.
-			const requested = (options as { reasoningEffort?: ModelThinkingLevel } | undefined)?.reasoningEffort ?? "off";
-			const level = clamp(model, requested);
+		stream: (model, context, options?: OpenAICompletionsOptions) => {
+			const level = clamp(model, options?.reasoningEffort ?? "off");
 			const layers = veniceParameterLayers(model, level, options?.samplingParams);
 			const observation: UsageObservation = { writes: 0 };
-			return withVeniceUsage(
-				api.stream(model, context, withDefaults(options, layers, thinkingOff(model, level), observation)),
-				model,
-				observation,
-			);
+			const prepared = withDefaults(options, layers, thinkingOff(model, level), observation);
+			// Unlike streamSimple, the raw adapter clamps sampling layers but not the wire effort.
+			// Leave an omitted effort unset so models without off still use their own default.
+			if (options?.reasoningEffort !== undefined) prepared.reasoningEffort = level === "off" ? undefined : level;
+			return withVeniceUsage(api.stream(model, context, prepared), model, observation);
 		},
 		streamSimple: (model, context, options) => {
 			const level = clamp(model, options?.reasoning ?? "off");
