@@ -7,7 +7,7 @@
  * body, keeps the extension default and every user layer together.
  *
  * Thinking is turned off with `venice_parameters.disable_thinking` for the models whose entry
- * offers "off" without a wire value (see DISABLE_THINKING_MODELS in index.ts). Models that list a
+ * offers "off" without a wire value (see DISABLE_THINKING_MODELS in thinking.ts). Models that list a
  * `"none"` effort, or are verified to honor it unlisted (NONE_EFFORT_MODELS), keep sending
  * `reasoning_effort: "none"`; on the rest the toggle only strips the reasoning text while still
  * billing it, so they do not offer "off".
