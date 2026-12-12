@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
 import type { ExtensionToolContext, Theme } from "@earendil-works/pi-coding-agent";
 import type { AugmentRenderContext } from "../../extensions/venice/augment.ts";
 
@@ -17,6 +18,27 @@ export function fakeToolContext(
 			},
 		},
 	} as unknown as ExtensionToolContext;
+}
+
+/** A mock fetch has no socket to keep Node 22 alive for the unref'ed request timer. Drive
+ * the clock only after the fetch has subscribed to the combined cancellation signal. */
+export async function checkCancellation(
+	t: TestContext,
+	execute: (fetch: typeof globalThis.fetch, timeoutMs: number, signal?: AbortSignal) => Promise<unknown>,
+) {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const hanging = (onStart: () => void): typeof globalThis.fetch => (_input, init) =>
+		new Promise<Response>((_resolve, reject) => {
+			const signal = init?.signal;
+			assert.ok(signal);
+			signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+			onStart();
+		});
+
+	const controller = new AbortController();
+	const cancel = hanging(() => controller.abort(new Error("User stopped")));
+	await assert.rejects(execute(cancel, 10_000, controller.signal), /User stopped/);
+	await assert.rejects(execute(hanging(() => t.mock.timers.tick(25)), 25), /timed out after 25ms/);
 }
 
 export const plainTheme = {

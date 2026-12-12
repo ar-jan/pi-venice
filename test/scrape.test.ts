@@ -26,7 +26,7 @@ import {
 	type VeniceScrapeDetails,
 	type VeniceScrapeStructuredOutput,
 } from "../extensions/venice/scrape.ts";
-import { fakeRenderContext, fakeToolContext, plainTheme, renderText } from "./helpers/augment.ts";
+import { checkCancellation, fakeRenderContext, fakeToolContext, plainTheme, renderText } from "./helpers/augment.ts";
 import { isolateKeyEnvironment } from "./helpers/keys.ts";
 import { gatewayRegistry, makeSession } from "./helpers/session.ts";
 
@@ -493,33 +493,11 @@ describe("venice_scrape tool", () => {
 		assert.match((spillResult.content[0] as { type: "text"; text: string }).text, /Could not save full output/);
 	});
 
-	it("honors AbortSignal and request timeout", async () => {
-		const hangingFetch: typeof fetch = (_input, init) =>
-			new Promise<Response>((_resolve, reject) => {
-				init?.signal?.addEventListener(
-					"abort",
-					() => reject(init.signal!.reason ?? new DOMException("Aborted", "AbortError")),
-					{ once: true },
-				);
-			});
-
-		const controller = new AbortController();
-		const abortTool = createVeniceScrapeTool({ keyring: new Keyring(), timeoutMs: 10_000, fetch: hangingFetch });
-		const pendingAbort = abortTool.execute(
-			"call-1",
-			{ url: "https://example.com" },
-			controller.signal,
-			undefined,
-			fakeToolContext(),
-		);
-		controller.abort(new Error("User stopped"));
-		await assert.rejects(pendingAbort, /User stopped/);
-
-		const timeoutTool = createVeniceScrapeTool({ keyring: new Keyring(), timeoutMs: 25, fetch: hangingFetch });
-		await assert.rejects(
-			timeoutTool.execute("call-2", { url: "https://example.com" }, undefined, undefined, fakeToolContext()),
-			/timed out after 25ms/,
-		);
+	it("honors AbortSignal and request timeout", async (t) => {
+		await checkCancellation(t, (fetch, timeoutMs, signal) => {
+			const tool = createVeniceScrapeTool({ keyring: new Keyring(), timeoutMs, fetch });
+			return tool.execute("call-1", { url: "https://example.com" }, signal, undefined, fakeToolContext());
+		});
 	});
 
 	it("keeps timeout and cancellation active after response headers arrive while downloading the body", async (t) => {

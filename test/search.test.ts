@@ -24,7 +24,7 @@ import {
 	type VeniceSearchResultItem,
 	type VeniceSearchStructuredOutput,
 } from "../extensions/venice/search.ts";
-import { fakeRenderContext, fakeToolContext, plainTheme, renderText } from "./helpers/augment.ts";
+import { checkCancellation, fakeRenderContext, fakeToolContext, plainTheme, renderText } from "./helpers/augment.ts";
 import { isolateKeyEnvironment } from "./helpers/keys.ts";
 import { gatewayRegistry, makeSession } from "./helpers/session.ts";
 
@@ -480,33 +480,11 @@ describe("venice_search tool", () => {
 		assert.equal(structured.full_output_path, details.fullOutputPath);
 	});
 
-	it("honors AbortSignal and request timeout", async () => {
-		const hangingFetch: typeof fetch = (_input, init) =>
-			new Promise<Response>((_resolve, reject) => {
-				init?.signal?.addEventListener(
-					"abort",
-					() => reject(init.signal!.reason ?? new DOMException("Aborted", "AbortError")),
-					{ once: true },
-				);
-			});
-
-		const controller = new AbortController();
-		const abortTool = createVeniceSearchTool({ keyring: new Keyring(), timeoutMs: 10_000, fetch: hangingFetch });
-		const pendingAbort = abortTool.execute(
-			"call-1",
-			{ query: "slow" },
-			controller.signal,
-			undefined,
-			fakeToolContext(),
-		);
-		controller.abort(new Error("User stopped"));
-		await assert.rejects(pendingAbort, /User stopped/);
-
-		const timeoutTool = createVeniceSearchTool({ keyring: new Keyring(), timeoutMs: 25, fetch: hangingFetch });
-		await assert.rejects(
-			timeoutTool.execute("call-2", { query: "slow" }, undefined, undefined, fakeToolContext()),
-			/timed out after 25ms/,
-		);
+	it("honors AbortSignal and request timeout", async (t) => {
+		await checkCancellation(t, (fetch, timeoutMs, signal) => {
+			const tool = createVeniceSearchTool({ keyring: new Keyring(), timeoutMs, fetch });
+			return tool.execute("call-1", { query: "slow" }, signal, undefined, fakeToolContext());
+		});
 	});
 
 	it("renders calls and results safely across partial, error, empty, collapsed, and expanded states", () => {
