@@ -9,7 +9,7 @@ import type {
 	StreamOptions,
 	Usage,
 } from "@earendil-works/pi-ai";
-import { applyVeniceDefaults, imagesToOmit, withVeniceRequestDefaults } from "../extensions/venice/request.ts";
+import { applyVeniceDefaults, imagesToOmit, withVeniceRequestDefaults, withVeniceUsage } from "../extensions/venice/request.ts";
 
 const body = (extra: Record<string, unknown> = {}) => ({ model: "kimi-k3", messages: [], ...extra });
 
@@ -547,6 +547,33 @@ describe("usage and billed cost", () => {
 		...zeroUsage(),
 		...values,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	});
+
+	it("corrects usage and emits done when Pi closes with end(message)", async () => {
+		const stream = createAssistantMessageEventStream();
+		const final = assistant({ ...zeroUsage(), input: 20, totalTokens: 20 });
+		const wrapped = withVeniceUsage(stream, model as never, { writes: 8, billed: 0.01 });
+		stream.push({ type: "start", partial: assistant() });
+		stream.end(final);
+		const events = [];
+		for await (const event of wrapped) events.push(event.type);
+		assert.deepEqual(events, ["start", "done"]);
+		assert.equal(await wrapped.result(), final);
+		assert.equal(final.usage.cacheWrite, 8);
+		assert.equal(final.usage.input, 12);
+		assert.equal(final.usage.cost.total, 0.01);
+	});
+
+	it("turns a bare end() into a terminal error retaining the partial response", async () => {
+		const stream = createAssistantMessageEventStream();
+		const partial = assistant();
+		partial.content = [{ type: "text", text: "partial" }];
+		stream.push({ type: "start", partial });
+		stream.end();
+		const final = await drain(withVeniceUsage(stream, model as never, { writes: 0 }));
+		assert.equal(final?.stopReason, "error");
+		assert.match(final.errorMessage!, /without a final message/);
+		assert.deepEqual(final.content, partial.content);
 	});
 
 	it("moves Venice's cache_creation_input_tokens onto cacheWrite and recomputes the cost", async () => {

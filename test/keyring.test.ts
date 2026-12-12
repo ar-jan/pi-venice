@@ -272,6 +272,36 @@ describe("withKeyRotation", () => {
 		assert.deepEqual(api.calls, ["key-1", "key-2", "key-1", "key-2"]);
 	});
 
+	it("rotates on end(error) with HTTP 402 and forwards the next end(message) exactly once", async () => {
+		const keys: (string | undefined)[] = [];
+		const stream: ProviderStreams["stream"] = (_model, _context, options) => {
+			keys.push(options?.apiKey);
+			const attempt = createAssistantMessageEventStream();
+			const failed = options?.apiKey === "key-1";
+			void (async () => {
+				await options?.onResponse?.({ status: failed ? 402 : 200, headers: {} }, model);
+				attempt.end(failed ? { ...assistant(""), stopReason: "error" } : assistant("ok"));
+			})();
+			return attempt;
+		};
+		const wrapped = call(withKeyRotation({ stream, streamSimple: stream }), options("key-1", fallback));
+		const events = [];
+		for await (const event of wrapped) events.push(event.type);
+		assert.deepEqual(keys, ["key-1", "key-2"]);
+		assert.deepEqual(events, ["done"]);
+		assert.equal((await wrapped.result()).stopReason, "stop");
+	});
+
+	it("settles an aborted end(message) without rotating", async () => {
+		const stream = () => {
+			const attempt = createAssistantMessageEventStream();
+			attempt.end({ ...assistant(""), stopReason: "aborted" });
+			return attempt;
+		};
+		const final = await drain(call(withKeyRotation({ stream, streamSimple: stream }), options("key-1", fallback)));
+		assert.equal(final.stopReason, "aborted");
+	});
+
 	it("rotates streamSimple requests too", async () => {
 		const api = fakeApi((key) => (key === "key-1" ? paymentRequired() : outcome("done", "ok", 200)));
 		const rotated = withKeyRotation(api);

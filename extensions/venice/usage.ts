@@ -21,6 +21,7 @@ import {
 	type Model,
 	type Usage,
 } from "@earendil-works/pi-ai";
+import { forwardToTerminal } from "./stream.ts";
 import { isPlainObject } from "./wire.ts";
 
 /** What the provider's raw chunks reported for the current request beyond what the adapter parses. */
@@ -140,18 +141,16 @@ export function withVeniceUsage(
 ): AssistantMessageEventStream {
 	const forwarded = createAssistantMessageEventStream();
 	let last: AssistantMessage | undefined;
+	const forward = (event: AssistantMessageEvent) => {
+		last = eventMessage(event);
+		applyVeniceCacheWriteUsage(last.usage, model, observation.writes);
+		applyVeniceReportedCost(last.usage, observation.billed);
+		forwarded.push(event);
+	};
 	void (async () => {
 		try {
-			for await (const event of stream) {
-				last = eventMessage(event);
-				const usage = last.usage;
-				applyVeniceCacheWriteUsage(usage, model, observation.writes);
-				applyVeniceReportedCost(usage, observation.billed);
-				forwarded.push(event);
-			}
+			forward(await forwardToTerminal(stream, forward));
 		} catch (error) {
-			// pi waits for a terminal event to resolve the response. Adapters emit one themselves, so
-			// this only covers a stream that threw without ending.
 			const failed: AssistantMessage = {
 				...(last ?? {
 					role: "assistant",
