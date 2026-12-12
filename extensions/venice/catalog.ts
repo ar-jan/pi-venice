@@ -6,7 +6,7 @@ import {
 	type RefreshModelsContext,
 	type SystemOneCompat,
 } from "@earendil-works/pi-ai";
-import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./augment.ts";
+import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
 import { noteDecisionFallback } from "./refresh.ts";
 import { VENICE_MAX_IMAGES_PER_REQUEST } from "./request.ts";
 import { thinkingConfig } from "./thinking.ts";

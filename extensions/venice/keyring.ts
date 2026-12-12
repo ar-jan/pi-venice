@@ -47,6 +47,7 @@ import type {
 	StreamOptions,
 } from "@earendil-works/pi-ai";
 import { getAgentDir, type ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { emptyUsage } from "./usage.ts";
 
 export const FALLBACK_KEY_PREFIX = "VENICE_API_KEY_";
 const FALLBACK_KEY_RE = /^VENICE_API_KEY_(\d+)$/;
@@ -298,14 +299,7 @@ function errorEvent(message: string): StreamErrorEvent {
 			api: "openai-completions",
 			provider: "venice",
 			model: "unknown",
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
+			usage: emptyUsage(),
 			stopReason: "error",
 			errorMessage: message,
 			timestamp: Date.now(),

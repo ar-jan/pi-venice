@@ -18,7 +18,7 @@
  *   thinking off with `venice_parameters.disable_thinking` on the models verified to honor it, and
  *   place Claude cache breakpoints on the system prompt and the last turn (see request.ts).
  * - Usage: cache writes are moved onto `cacheWrite`, and the total cost is what Venice billed
- *   (see request.ts).
+ *   (see usage.ts).
  * - `/venice-refresh-models` refetches the catalog on demand and applies it to the current model
  *   (see refresh.ts).
  * - Opt-in Venice Augment tools (`venice_scrape`, `venice_search`; see augment.ts, scrape.ts, and
@@ -41,7 +41,7 @@ import {
 // stable entry point for API implementations.
 import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./augment.ts";
+import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
 import { fetchVeniceModels } from "./catalog.ts";
 import { borrowedSystemOne } from "./classify.ts";
 import {

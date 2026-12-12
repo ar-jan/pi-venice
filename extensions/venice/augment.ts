@@ -18,7 +18,7 @@
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProviderEnv, ProviderHeaders, Usage } from "@earendil-works/pi-ai";
+import type { ProviderEnv, ProviderHeaders } from "@earendil-works/pi-ai";
 import {
 	type AgentToolResult,
 	DEFAULT_MAX_BYTES,
@@ -35,9 +35,10 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { authorizedOutsideKey, candidateKeys, type Keyring, nextKeyOnPaymentRequired } from "./keyring.ts";
+import { isPlainObject, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "./wire.ts";
 
-export const VENICE_PROVIDER_ID = "venice";
-export const VENICE_BASE_URL = "https://api.venice.ai/api/v1";
+export { extractBilledUsage } from "./usage.ts";
+export { isPlainObject, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "./wire.ts";
 
 /** Upper bound for `structuredContent` text returned to `codemode` scripts (matches Pi's `bash` tool). */
 export const STRUCTURED_OUTPUT_MAX_BYTES = 1024 * 1024;
@@ -84,12 +85,6 @@ export interface AugmentRequestOptions {
 	timeoutMs: number;
 	signal?: AbortSignal;
 	fetch?: typeof globalThis.fetch;
-}
-
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-	const proto = Object.getPrototypeOf(value);
-	return proto === Object.prototype || proto === null;
 }
 
 /**
@@ -313,37 +308,6 @@ export async function postVeniceAugmentJson(
 			clearTimeout(timer);
 		}
 	}
-}
-
-/**
- * Convert a provider-reported Venice `cost: { usd?, diem? }` object into a Pi `Usage` entry, if
- * present. Venice's experimental `/augment/*` endpoints currently omit `cost`, in which case this
- * returns `undefined` rather than fabricating a hardcoded estimate.
- */
-export function extractBilledUsage(payload: Record<string, unknown>): Usage | undefined {
-	if (!isPlainObject(payload.cost)) return undefined;
-	const parts = [payload.cost.usd, payload.cost.diem].filter((part) => part !== undefined);
-	if (parts.length === 0) return undefined;
-	let total = 0;
-	for (const part of parts) {
-		if (typeof part !== "number" || !Number.isFinite(part) || part < 0) return undefined;
-		total += part;
-	}
-	return {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			total,
-			totalFromProvider: true,
-		},
-	};
 }
 
 // =============================================================================
