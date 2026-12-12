@@ -138,6 +138,18 @@ describe("NUL bytes in messages", () => {
 		assert.deepEqual(input, snapshot);
 	});
 
+	it("copies only ancestors of a changed part, keeping clean messages and siblings shared", () => {
+		const messages = [
+			{ role: "user", content: [{ type: "text", text: "before" }] },
+			{ role: "tool", content: [{ type: "text", text: "a\0b" }, { type: "text", text: "after" }] },
+		];
+		const result = applyVeniceDefaults(body({ messages }), {}) as { messages: typeof messages };
+		assert.equal(result.messages[0], messages[0]);
+		assert.equal(result.messages[1]!.content[0]!.text, "ab");
+		assert.equal(result.messages[1]!.content[1], messages[1]!.content[1]);
+		assert.equal(messages[1]!.content[0]!.text, "a\0b");
+	});
+
 	it("keeps other control characters and leaves clean messages by reference", () => {
 		const messages = [{ role: "user", content: "a\u0001b\u001bc\ufffdd" }];
 		const result = applyVeniceDefaults(body({ messages }), {}) as { messages: unknown };

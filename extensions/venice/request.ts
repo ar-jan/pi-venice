@@ -192,23 +192,25 @@ function withCacheBreakpoints(body: Record<string, unknown>): Record<string, unk
 function withoutNullBytes(value: unknown): unknown {
 	if (typeof value === "string") return value.includes(NUL) ? value.replaceAll(NUL, "") : value;
 	if (Array.isArray(value)) {
-		let changed = false;
-		const next = value.map((item) => {
-			const clean = withoutNullBytes(item);
-			changed ||= clean !== item;
-			return clean;
-		});
-		return changed ? next : value;
+		let next: unknown[] | undefined;
+		for (let i = 0; i < value.length; i++) {
+			const clean = withoutNullBytes(value[i]);
+			if (clean === value[i]) continue;
+			next ??= value.slice();
+			next[i] = clean;
+		}
+		return next ?? value;
 	}
 	if (isPlainObject(value)) {
-		let changed = false;
-		const next: Record<string, unknown> = {};
-		for (const [key, item] of Object.entries(value)) {
-			const clean = withoutNullBytes(item);
-			changed ||= clean !== item;
+		let next: Record<string, unknown> | undefined;
+		for (const key in value) {
+			if (!Object.hasOwn(value, key)) continue;
+			const clean = withoutNullBytes(value[key]);
+			if (clean === value[key]) continue;
+			next ??= { ...value };
 			next[key] = clean;
 		}
-		return changed ? next : value;
+		return next ?? value;
 	}
 	return value;
 }
