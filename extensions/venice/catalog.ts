@@ -170,7 +170,7 @@ export function toPiModel(model: VeniceModel): Model<"openai-completions"> | und
 	const caps = spec?.capabilities;
 	if (!spec || !caps) return undefined;
 	if (model.type !== undefined && model.type !== "text") return undefined;
-	if (!caps.supportsFunctionCalling || spec.offline) return undefined;
+	if (caps.supportsFunctionCalling !== true || spec.offline) return undefined;
 	if (BROKEN_TOOL_CALLING_MODELS.has(model.id)) return undefined;
 	// E2EE-capable models stay. Venice runs them in TEE-only mode unless a request carries its E2EE
 	// headers (`X-Venice-TEE-*`) with client-encrypted messages, which this provider never sends: the
@@ -318,12 +318,15 @@ export async function fetchVeniceModels(
 	if (credential?.type === "api_key" && credential.key) headers.authorization = `Bearer ${credential.key}`;
 	const root = baseUrl.replace(/\/+$/, "");
 
-	const textPromise = fetchModelList(`${root}/models?type=text`, headers, signal, MODELS_TIMEOUT_MS).then((entries) =>
-		entries
-			.map(toPiModel)
-			.filter((model): model is Model<"openai-completions"> => model !== undefined)
-			.sort(compareModels),
-	);
+	const textPromise = fetchModelList(`${root}/models?type=text`, headers, signal, MODELS_TIMEOUT_MS).then((entries) => {
+		const models = entries.map(toPiModel).filter((model) => model !== undefined);
+		// A successful HTTP response can still be empty or have an unrecognized schema. Throw
+		// before Pi replaces a working chat catalog, even if the decision endpoint succeeded.
+		if (!models.length && stored?.models.some((model) => model.provider === PROVIDER_ID && isModelType(model, "chat"))) {
+			throw new Error("Venice returned no usable chat models");
+		}
+		return models.sort(compareModels);
+	});
 	if (!includeDecisions) return textPromise;
 
 	// Decision models are beta: a failing or stalled decision-list request must not fail the text

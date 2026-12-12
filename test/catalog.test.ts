@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { getSupportedThinkingLevels, InMemoryCredentialStore, InMemoryModelsStore, type Provider } from "@earendil-works/pi-ai";
+import { createModels, getSupportedThinkingLevels, InMemoryCredentialStore, InMemoryModelsStore, type Provider } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import registerVenice, {
 	createVeniceProvider,
@@ -56,6 +56,27 @@ function veniceDecisionModel(
 }
 
 describe("catalog refresh", () => {
+	it("does not replace cached chats with an empty or unusable response, even when decisions refresh", async (t) => {
+		const credentials = new InMemoryCredentialStore();
+		await credentials.modify("venice", async () => ({ type: "api_key", key: "test-key" }));
+		const modelsStore = new InMemoryModelsStore();
+		const cached = { models: [toPiModel(veniceModel())!], checkedAt: 1 };
+		await modelsStore.write("venice", cached);
+		const models = createModels({ credentials, modelsStore });
+		models.setProvider(createVeniceProvider());
+		let data: unknown[] = [];
+		t.mock.method(globalThis, "fetch", async (input: string | URL | Request) =>
+			Response.json({ data: String(input).includes("type=decision") ? [veniceDecisionModel("jev-latest")] : data }),
+		);
+
+		for (data of [[], [{}], [veniceModel({ supportsFunctionCalling: "false" })]]) {
+			const result = await models.refresh({ providers: ["venice"], allowNetwork: true });
+			assert.match(result.errors.get("venice")!.message, /no usable chat models/);
+			assert.deepEqual(models.getModels("venice"), cached.models);
+			assert.deepEqual(await modelsStore.read("venice"), cached);
+		}
+	});
+
 	it("uses the provider base URL from models.json for catalog discovery", async (t) => {
 		const agentDir = await mkdtemp(join(tmpdir(), "pi-venice-catalog-"));
 		t.after(() => rm(agentDir, { recursive: true, force: true }));
@@ -619,6 +640,28 @@ describe("toPiModel", () => {
 		const model = toPiModel(veniceModel({ supportsReasoning: true, supportsReasoningEffort: false }, "kimi-k2-7-code") as never);
 		assert.equal(model?.thinkingLevelMap?.off, null);
 		assert.deepEqual(getSupportedThinkingLevels(model!), ["medium"]);
+	});
+
+	it("falls back to model default when no advertised effort can be used", () => {
+		for (const reasoningEffortOptions of [["future"], "low", ["none"]]) {
+			const model = toPiModel(veniceModel({
+				supportsReasoning: true,
+				supportsReasoningEffort: true,
+				supportsE2EE: true,
+				reasoningEffortOptions,
+			}, "e2ee-test"))!;
+			assert.deepEqual(getSupportedThinkingLevels(model), ["medium"]);
+			assert.equal(model.compat?.supportsReasoningEffort, false);
+		}
+	});
+
+	it("keeps recognized efforts when the catalog also lists an unknown one", () => {
+		const model = toPiModel(veniceModel({
+			supportsReasoning: true,
+			supportsReasoningEffort: true,
+			reasoningEffortOptions: ["minimal", "xhigh", "future"],
+		}, "test"))!;
+		assert.deepEqual(getSupportedThinkingLevels(model), ["minimal", "xhigh"]);
 	});
 
 	it("uses none for off when the catalog lists that effort", () => {

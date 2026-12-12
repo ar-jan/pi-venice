@@ -27,7 +27,8 @@ Models that reason in the visible answer instead once thinking is off (`claude-o
 the reply.
 
 Thinking levels otherwise come from the catalog: a model that accepts effort options gets exactly
-those levels, while a model without effort control gets one level meaning "model default".
+the recognized levels. When no advertised effort is usable, Pi offers `medium` for the model
+default without sending an explicit effort.
 
 On a verified model, opt out of the toggle for `off` like any other
 [Venice parameter](venice-parameters.md) (a layer can override a key but not remove it, so set an

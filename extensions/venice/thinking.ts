@@ -2,7 +2,7 @@
 import type { Api, Model, ThinkingLevelMap } from "@earendil-works/pi-ai";
 import type { VeniceCapabilities } from "./catalog.ts";
 
-const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+const EFFORT_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 // Models that list no "none" effort but were verified against the live API to actually stop
 // reasoning when Venice is asked to disable thinking: with `venice_parameters.disable_thinking`
@@ -56,10 +56,13 @@ function honorsNoneEffort(caps: VeniceCapabilities): boolean {
 export function thinkingConfig(id: string, caps: VeniceCapabilities): Pick<Model<Api>, "reasoning" | "thinkingLevelMap"> & {
 	supportsReasoningEffort: boolean;
 } {
-	if (!caps.supportsReasoning) {
+	if (caps.supportsReasoning !== true) {
 		return { reasoning: false, supportsReasoningEffort: false };
 	}
-	const options = caps.supportsReasoningEffort ? (caps.reasoningEffortOptions ?? []) : [];
+	const options = caps.supportsReasoningEffort === true && Array.isArray(caps.reasoningEffortOptions)
+		? caps.reasoningEffortOptions
+		: [];
+	const hasEffort = EFFORT_LEVELS.some((level) => options.includes(level));
 	// "none" is an effort Venice accepts itself (except in TEE-only mode, see honorsNoneEffort), and
 	// on NONE_EFFORT_MODELS even unlisted; pi only sends an effort where the model has effort control.
 	// Otherwise "off" is offered only for verified models, and without a map value: pi then sends no
@@ -67,20 +70,18 @@ export function thinkingConfig(id: string, caps: VeniceCapabilities): Pick<Model
 	// request.ts). null keeps it unsupported everywhere else.
 	const acceptsNone =
 		(options.includes("none") && honorsNoneEffort(caps)) ||
-		(options.length > 0 && NONE_EFFORT_MODELS.has(id));
+		(hasEffort && NONE_EFFORT_MODELS.has(id));
 	const off = acceptsNone ? "none" : DISABLE_THINKING_MODELS.has(id) ? undefined : null;
-	if (options.length === 0) {
-		// No effort control: "medium" stays unset, which pi reads as a single "model default" level.
+	if (!hasEffort && !acceptsNone) {
+		// Missing, unknown or unusable efforts (e.g. only "none" in TEE mode): keep the
+		// model default selectable, without asking Venice for an unsupported wire value.
 		return {
 			reasoning: true,
 			supportsReasoningEffort: false,
 			thinkingLevelMap: { off, minimal: null, low: null, high: null },
 		};
 	}
-	const map: ThinkingLevelMap = {
-		off,
-		minimal: options.includes("minimal") ? "minimal" : null,
-	};
+	const map: ThinkingLevelMap = { off };
 	for (const level of EFFORT_LEVELS) {
 		map[level] = options.includes(level) ? level : null;
 	}
