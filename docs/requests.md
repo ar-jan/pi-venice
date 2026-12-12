@@ -48,15 +48,20 @@ when it is aborted, keeps the catalog estimate.
 
 ## Images
 
-Venice accepts at most 64 images across one request. This limit is not in the Models API or
-the docs; it shows up only as an error. (`capabilities.maxImages`, usually 10, behaves as a
-per-message limit.) Pi replays the whole transcript with every request, so every image read with
+For a single message, the extension uses the model's [advertised image limit](https://docs.venice.ai/guides/features/vision)
+(`capabilities.maxImages`, usually 10, or 1 for single-image models). If you attach too many
+images to a new message, the request stops locally and tells you the limit. Send fewer images or
+switch models. For earlier messages and tool images grouped into a single message by Pi, the
+extension replaces excess images with placeholders, keeping the newest ones.
+
+Across conversation history, Venice has accepted more than the advertised count, up to 64 images
+in one request. Pi replays the whole transcript with every request, so every image read with
 `read` or attached by the user stays in later requests. Once the history holds 65 images, Venice
 rejects the request with HTTP 400 `invalid_media: Request exceeds media count limit` (a follow-up
 reports `Too many images: 65 (max 64)`), and the session stays stuck because the same history is
 sent again.
 
-The extension therefore replaces the oldest images with
+After applying the per-message limit, the extension replaces the oldest images over the cap with
 `(image omitted: Venice accepts at most 64 images per request)` before sending. It omits them in
 blocks of 32 rather than one at a time: the same images stay omitted until the next block is
 needed, so the request prefix stays the same and the prompt cache keeps hitting. Dropping only the

@@ -9,7 +9,7 @@ import type {
 	StreamOptions,
 	Usage,
 } from "@earendil-works/pi-ai";
-import { applyVeniceDefaults, imagesToOmit, withVeniceRequestDefaults } from "../extensions/venice/request.ts";
+import { applyVeniceDefaults, imagesToOmit, withVeniceRequestDefaults, withVeniceUsage } from "../extensions/venice/request.ts";
 
 const body = (extra: Record<string, unknown> = {}) => ({ model: "kimi-k3", messages: [], ...extra });
 
@@ -138,6 +138,18 @@ describe("NUL bytes in messages", () => {
 		assert.deepEqual(input, snapshot);
 	});
 
+	it("copies only ancestors of a changed part, keeping clean messages and siblings shared", () => {
+		const messages = [
+			{ role: "user", content: [{ type: "text", text: "before" }] },
+			{ role: "tool", content: [{ type: "text", text: "a\0b" }, { type: "text", text: "after" }] },
+		];
+		const result = applyVeniceDefaults(body({ messages }), {}) as { messages: typeof messages };
+		assert.equal(result.messages[0], messages[0]);
+		assert.equal(result.messages[1]!.content[0]!.text, "ab");
+		assert.equal(result.messages[1]!.content[1], messages[1]!.content[1]);
+		assert.equal(messages[1]!.content[0]!.text, "a\0b");
+	});
+
 	it("keeps other control characters and leaves clean messages by reference", () => {
 		const messages = [{ role: "user", content: "a\u0001b\u001bc\ufffdd" }];
 		const result = applyVeniceDefaults(body({ messages }), {}) as { messages: unknown };
@@ -192,6 +204,30 @@ describe("image limit", () => {
 			result.map((message) => message.content),
 			[[omitted(2)], [omitted(2)], [image(2)]],
 		);
+	});
+
+	it("caps history per message before counting toward the request limit", () => {
+		const messages = [
+			{ role: "user", content: [image(0), { type: "text", text: "keep" }, image(1), image(2)] },
+			{ role: "user", content: [image(3), image(4)] },
+		];
+		const snapshot = structuredClone(messages);
+		const result = messagesOf(applyVeniceDefaults(body({ messages }), { maxImagesPerRequest: 4, maxImagesPerMessage: 2 }));
+		assert.deepEqual(imagesIn(result), [image(1), image(2), image(3), image(4)]);
+		assert.deepEqual(result[0]!.content[0], { type: "text", text: "(image omitted: Venice model limit of 2 per message)" });
+		assert.deepEqual(result[0]!.content[1], { type: "text", text: "keep" });
+		assert.equal(result[1], messages[1]);
+		assert.deepEqual(messages, snapshot);
+	});
+
+	it("protects new attachments when an eviction block would remove them", () => {
+		const messages = [
+			{ role: "user", content: [image(0)] },
+			{ role: "user", content: [image(1), image(2)] },
+		];
+		const result = messagesOf(applyVeniceDefaults(body({ messages }), { maxImagesPerRequest: 2 }));
+		assert.deepEqual(result[0]!.content, [omitted(2)]);
+		assert.equal(result[1], messages[1]);
 	});
 
 	it("leaves a request within the limit by reference", () => {
@@ -547,6 +583,33 @@ describe("usage and billed cost", () => {
 		...zeroUsage(),
 		...values,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	});
+
+	it("corrects usage and emits done when Pi closes with end(message)", async () => {
+		const stream = createAssistantMessageEventStream();
+		const final = assistant({ ...zeroUsage(), input: 20, totalTokens: 20 });
+		const wrapped = withVeniceUsage(stream, model as never, { writes: 8, billed: 0.01 });
+		stream.push({ type: "start", partial: assistant() });
+		stream.end(final);
+		const events = [];
+		for await (const event of wrapped) events.push(event.type);
+		assert.deepEqual(events, ["start", "done"]);
+		assert.equal(await wrapped.result(), final);
+		assert.equal(final.usage.cacheWrite, 8);
+		assert.equal(final.usage.input, 12);
+		assert.equal(final.usage.cost.total, 0.01);
+	});
+
+	it("turns a bare end() into a terminal error retaining the partial response", async () => {
+		const stream = createAssistantMessageEventStream();
+		const partial = assistant();
+		partial.content = [{ type: "text", text: "partial" }];
+		stream.push({ type: "start", partial });
+		stream.end();
+		const final = await drain(withVeniceUsage(stream, model as never, { writes: 0 }));
+		assert.equal(final?.stopReason, "error");
+		assert.match(final.errorMessage!, /without a final message/);
+		assert.deepEqual(final.content, partial.content);
 	});
 
 	it("moves Venice's cache_creation_input_tokens onto cacheWrite and recomputes the cost", async () => {

@@ -1,41 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import {
-	createAgentSession,
-	createCodemodeExtension,
-	DefaultResourceLoader,
-	SessionManager,
-	SettingsManager,
-} from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { VENICE_BASE_URL } from "../extensions/venice/augment.ts";
-import registerVenice from "../extensions/venice/index.ts";
+import { isolateKeyEnvironment } from "./helpers/keys.ts";
+import { makeSession } from "./helpers/session.ts";
+
+isolateKeyEnvironment();
 
 /** Script the model, but run codemode and its nested tool calls through Pi's real agent loop. */
-async function makeSession(t: TestContext, defaultTools: string[] = []) {
-	const dir = await mkdtemp(join(tmpdir(), "pi-venice-codemode-"));
-	t.after(() => rm(dir, { recursive: true, force: true }));
-	const faux = fauxProvider();
-	const settingsManager = SettingsManager.inMemory({ defaultTools: ["+codemode", ...defaultTools] });
-	const resourceLoader = new DefaultResourceLoader({
-		cwd: dir,
-		agentDir: dir,
-		settingsManager,
-		extensionFactories: [createCodemodeExtension(), registerVenice, (pi) => pi.registerProvider(faux.provider)],
-	});
-	await resourceLoader.reload();
-	const { session } = await createAgentSession({
-		cwd: dir,
-		agentDir: dir,
-		model: faux.getModel(),
-		settingsManager,
-		resourceLoader,
-		sessionManager: SessionManager.inMemory(dir),
-	});
-	t.after(() => session.dispose());
+async function codemodeSession(t: TestContext, defaultTools: string[] = []) {
+	const { session, faux } = await makeSession(t, ["+codemode", ...defaultTools]);
 
 	async function run(code: string) {
 		const call = fauxToolCall("codemode", { code });
@@ -54,7 +28,7 @@ async function makeSession(t: TestContext, defaultTools: string[] = []) {
 describe("Venice tools in Pi's codemode sandbox", () => {
 	it("discovers the venice namespace alias only after opt-in, without calling Venice", async (t) => {
 		const fetch = t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected request during discovery"));
-		const { session, run } = await makeSession(t);
+		const { session, run } = await codemodeSession(t);
 		assert.doesNotMatch(await run('return await api("venice")'), /venice_augment|venice_search|venice_scrape/);
 
 		session.setActiveToolsByName(["codemode", "venice_search", "venice_scrape"]);
@@ -79,7 +53,7 @@ describe("Venice tools in Pi's codemode sandbox", () => {
 			assert.equal(String(input), `${VENICE_BASE_URL}/augment/scrape`);
 			return Response.json({ url, content: "# Release notes" });
 		});
-		const { session, run } = await makeSession(t, ["+venice_search", "+venice_scrape"]);
+		const { session, run } = await codemodeSession(t, ["+venice_search", "+venice_scrape"]);
 		await session.modelRuntime.setRuntimeApiKey("venice", "test-key");
 		const output = await run(`
 			const { results } = await tools.venice_search({ query: "pi releases" });

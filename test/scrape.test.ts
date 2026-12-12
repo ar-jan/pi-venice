@@ -1,20 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
-import { InMemoryCredentialStore, type Provider } from "@earendil-works/pi-ai";
-import {
-	createAgentSession,
-	DefaultResourceLoader,
-	ModelRegistry,
-	ModelRuntime,
-	SessionManager,
-	SettingsManager,
-	type Theme,
-} from "@earendil-works/pi-coding-agent";
+import { describe, it } from "node:test";
 import { Text } from "@earendil-works/pi-tui";
 import {
 	AUGMENT_ANNOTATIONS,
@@ -27,7 +17,6 @@ import {
 	VENICE_AUGMENT_NAMESPACE,
 	VENICE_BASE_URL,
 } from "../extensions/venice/augment.ts";
-import registerVenice from "../extensions/venice/index.ts";
 import { Keyring } from "../extensions/venice/keyring.ts";
 import {
 	createVeniceScrapeTool,
@@ -37,91 +26,11 @@ import {
 	type VeniceScrapeDetails,
 	type VeniceScrapeStructuredOutput,
 } from "../extensions/venice/scrape.ts";
+import { checkCancellation, fakeRenderContext, fakeToolContext, plainTheme, renderText } from "./helpers/augment.ts";
+import { isolateKeyEnvironment } from "./helpers/keys.ts";
+import { gatewayRegistry, makeSession } from "./helpers/session.ts";
 
-// Keep shell credentials out of key lists and assertion output.
-function keyEnvNames(): string[] {
-	return Object.keys(process.env).filter((name) => /^VENICE_API_KEY(?:_\d+)?$/i.test(name));
-}
-
-let savedKeyEnv: NodeJS.ProcessEnv;
-
-beforeEach(() => {
-	const names = keyEnvNames();
-	savedKeyEnv = Object.fromEntries(names.map((name) => [name, process.env[name]]));
-	for (const name of names) delete process.env[name];
-});
-
-afterEach(() => {
-	for (const name of keyEnvNames()) delete process.env[name];
-	Object.assign(process.env, savedKeyEnv);
-});
-
-function fakeToolContext(
-	auth:
-		| {
-				apiKey?: string;
-				baseUrl?: string;
-				headers?: Record<string, string | null>;
-				env?: Record<string, string>;
-				providerBaseUrl?: string;
-		  }
-		| undefined = { apiKey: "key-1" },
-) {
-	return {
-		modelRegistry: {
-			async getProviderAuth(provider: string) {
-				assert.equal(provider, "venice");
-				if (!auth) return undefined;
-				return {
-					auth: {
-						...(auth.apiKey !== undefined ? { apiKey: auth.apiKey } : {}),
-						...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
-						...(auth.headers !== undefined ? { headers: auth.headers } : {}),
-					},
-					...(auth.env !== undefined ? { env: auth.env } : {}),
-				};
-			},
-			getProvider(provider: string) {
-				assert.equal(provider, "venice");
-				return auth?.providerBaseUrl ? { baseUrl: auth.providerBaseUrl } : undefined;
-			},
-		},
-	} as never;
-}
-
-const plainTheme = {
-	fg: (_token: string, text: string) => text,
-	bold: (text: string) => text,
-} as unknown as Theme;
-
-function renderText(component: { render(width: number): readonly string[] }): string {
-	return component
-		.render(200)
-		.map((line) => line.trimEnd())
-		.join("\n");
-}
-
-function fakeRenderContext(overrides: Record<string, unknown> = {}) {
-	return {
-		args: {},
-		toolCallId: "call-1",
-		invalidate() {},
-		lastComponent: undefined,
-		state: {},
-		cwd: "/tmp",
-		executionStarted: true,
-		argsComplete: true,
-		isPartial: false,
-		expanded: false,
-		showImages: false,
-		isError: false,
-		durationMs: 420,
-		outputPad: 0,
-		keyText: () => "ctrl+o",
-		keyHint: (_id: string, description: string) => `ctrl+o ${description}`,
-		...overrides,
-	} as never;
-}
+isolateKeyEnvironment();
 
 describe("validateScrapeUrl", () => {
 	it("accepts absolute http and https URLs and returns them unchanged", () => {
@@ -421,35 +330,7 @@ describe("venice_scrape tool", () => {
 	});
 
 	it("uses providers.venice.baseUrl and headers from models.json via ModelRegistry", async (t) => {
-		const agentDir = await mkdtemp(join(tmpdir(), "pi-venice-scrape-gw-"));
-		t.after(() => rm(agentDir, { recursive: true, force: true }));
-		const modelsPath = join(agentDir, "models.json");
-		await writeFile(
-			modelsPath,
-			JSON.stringify({
-				providers: {
-					venice: {
-						baseUrl: "https://gateway.example/venice/v1/",
-						headers: { "X-Custom-Gateway": "gw-1" },
-					},
-				},
-			}),
-		);
-
-		const credentials = new InMemoryCredentialStore();
-		await credentials.modify("venice", async () => ({ type: "api_key", key: "gw-key" }));
-		const runtime = await ModelRuntime.create({ credentials, modelsPath });
-		const registry = new ModelRegistry(runtime);
-		const initialRefresh = t.mock.method(runtime, "refresh");
-		registerVenice({
-			on() {},
-			registerCommand() {},
-			registerTool() {},
-			registerProvider(provider: Provider) {
-				registry.registerProvider(provider);
-			},
-		} as never);
-		await initialRefresh.mock.calls[0]?.result;
+		const registry = await gatewayRegistry(t, "gw-1");
 
 		const endpoint = await resolveVeniceEndpoint(registry);
 		assert.equal(endpoint.baseUrl, "https://gateway.example/venice/v1");
@@ -612,33 +493,11 @@ describe("venice_scrape tool", () => {
 		assert.match((spillResult.content[0] as { type: "text"; text: string }).text, /Could not save full output/);
 	});
 
-	it("honors AbortSignal and request timeout", async () => {
-		const hangingFetch: typeof fetch = (_input, init) =>
-			new Promise<Response>((_resolve, reject) => {
-				init?.signal?.addEventListener(
-					"abort",
-					() => reject(init.signal!.reason ?? new DOMException("Aborted", "AbortError")),
-					{ once: true },
-				);
-			});
-
-		const controller = new AbortController();
-		const abortTool = createVeniceScrapeTool({ keyring: new Keyring(), timeoutMs: 10_000, fetch: hangingFetch });
-		const pendingAbort = abortTool.execute(
-			"call-1",
-			{ url: "https://example.com" },
-			controller.signal,
-			undefined,
-			fakeToolContext(),
-		);
-		controller.abort(new Error("User stopped"));
-		await assert.rejects(pendingAbort, /User stopped/);
-
-		const timeoutTool = createVeniceScrapeTool({ keyring: new Keyring(), timeoutMs: 25, fetch: hangingFetch });
-		await assert.rejects(
-			timeoutTool.execute("call-2", { url: "https://example.com" }, undefined, undefined, fakeToolContext()),
-			/timed out after 25ms/,
-		);
+	it("honors AbortSignal and request timeout", async (t) => {
+		await checkCancellation(t, (fetch, timeoutMs, signal) => {
+			const tool = createVeniceScrapeTool({ keyring: new Keyring(), timeoutMs, fetch });
+			return tool.execute("call-1", { url: "https://example.com" }, signal, undefined, fakeToolContext());
+		});
 	});
 
 	it("keeps timeout and cancellation active after response headers arrive while downloading the body", async (t) => {
@@ -787,7 +646,7 @@ describe("venice_scrape tool", () => {
 			fakeRenderContext(),
 		);
 		assert.ok(collapsed instanceof Text);
-		assert.match(renderText(collapsed), /2\.0KB.*42 lines.*\(truncated\).*420ms.*ctrl\+o to expand/);
+		assert.match(renderText(collapsed), /2\.0KB.*42 lines.*\(truncated\).*310ms.*ctrl\+o to expand/);
 
 		const expanded = tool.renderResult!(
 			doneResult,
@@ -803,30 +662,8 @@ describe("venice_scrape tool", () => {
 });
 
 describe("Pi session integration for venice_scrape", () => {
-	async function makeSession(t: TestContext, defaultTools?: string[]) {
-		const dir = await mkdtemp(join(tmpdir(), "pi-venice-session-"));
-		t.after(() => rm(dir, { recursive: true, force: true }));
-		const settingsManager = SettingsManager.inMemory(defaultTools ? { defaultTools } : {});
-		const resourceLoader = new DefaultResourceLoader({
-			cwd: dir,
-			agentDir: dir,
-			settingsManager,
-			extensionFactories: [registerVenice],
-		});
-		await resourceLoader.reload();
-		const { session } = await createAgentSession({
-			cwd: dir,
-			agentDir: dir,
-			settingsManager,
-			resourceLoader,
-			sessionManager: SessionManager.inMemory(dir),
-		});
-		t.after(() => session.dispose());
-		return session;
-	}
-
 	it("registers venice_scrape inactive by default with namespace and annotations, not callable by codemode", async (t) => {
-		const session = await makeSession(t);
+		const { session } = await makeSession(t);
 		const toolInfo = session.getAllTools().find((tool) => tool.name === VENICE_SCRAPE_TOOL_NAME);
 
 		assert.ok(toolInfo);
@@ -839,7 +676,7 @@ describe("Pi session integration for venice_scrape", () => {
 	});
 
 	it("activates venice_scrape with defaultTools +venice_scrape and exposes it to the prompt and codemode", async (t) => {
-		const session = await makeSession(t, [`+${VENICE_SCRAPE_TOOL_NAME}`]);
+		const { session } = await makeSession(t, [`+${VENICE_SCRAPE_TOOL_NAME}`]);
 
 		assert.equal(session.getActiveToolNames().includes(VENICE_SCRAPE_TOOL_NAME), true);
 		assert.equal(session.getCallableToolNames().includes(VENICE_SCRAPE_TOOL_NAME), true);

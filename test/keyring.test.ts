@@ -33,6 +33,7 @@ import {
 	withClassifierKeyRotation,
 	withKeyRotation,
 } from "../extensions/venice/keyring.ts";
+import { isolateKeyEnvironment } from "./helpers/keys.ts";
 
 const zeroUsage = () => ({
 	input: 0,
@@ -143,23 +144,7 @@ async function drain(stream: AssistantMessageEventStream): Promise<AssistantMess
 	return await stream.result();
 }
 
-// Keep shell credentials out of key lists and assertion output.
-function keyEnvNames(): string[] {
-	return Object.keys(process.env).filter((name) => /^(?:VENICE_API_KEY(?:_\d+)?|PV_TEST_UNSET_KEY)$/i.test(name));
-}
-
-let savedKeyEnv: NodeJS.ProcessEnv;
-
-beforeEach(() => {
-	const names = keyEnvNames();
-	savedKeyEnv = Object.fromEntries(names.map((name) => [name, process.env[name]]));
-	for (const name of names) delete process.env[name];
-});
-
-afterEach(() => {
-	for (const name of keyEnvNames()) delete process.env[name];
-	Object.assign(process.env, savedKeyEnv);
-});
+isolateKeyEnvironment();
 
 describe("candidateKeys", () => {
 	it("uses the primary key alone when no fallback is configured", () => {
@@ -270,6 +255,36 @@ describe("withKeyRotation", () => {
 		await drain(call(rotated, options("key-1", fallback)));
 
 		assert.deepEqual(api.calls, ["key-1", "key-2", "key-1", "key-2"]);
+	});
+
+	it("rotates on end(error) with HTTP 402 and forwards the next end(message) exactly once", async () => {
+		const keys: (string | undefined)[] = [];
+		const stream: ProviderStreams["stream"] = (_model, _context, options) => {
+			keys.push(options?.apiKey);
+			const attempt = createAssistantMessageEventStream();
+			const failed = options?.apiKey === "key-1";
+			void (async () => {
+				await options?.onResponse?.({ status: failed ? 402 : 200, headers: {} }, model);
+				attempt.end(failed ? { ...assistant(""), stopReason: "error" } : assistant("ok"));
+			})();
+			return attempt;
+		};
+		const wrapped = call(withKeyRotation({ stream, streamSimple: stream }), options("key-1", fallback));
+		const events = [];
+		for await (const event of wrapped) events.push(event.type);
+		assert.deepEqual(keys, ["key-1", "key-2"]);
+		assert.deepEqual(events, ["done"]);
+		assert.equal((await wrapped.result()).stopReason, "stop");
+	});
+
+	it("settles an aborted end(message) without rotating", async () => {
+		const stream = () => {
+			const attempt = createAssistantMessageEventStream();
+			attempt.end({ ...assistant(""), stopReason: "aborted" });
+			return attempt;
+		};
+		const final = await drain(call(withKeyRotation({ stream, streamSimple: stream }), options("key-1", fallback)));
+		assert.equal(final.stopReason, "aborted");
 	});
 
 	it("rotates streamSimple requests too", async () => {

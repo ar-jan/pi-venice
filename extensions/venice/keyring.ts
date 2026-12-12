@@ -47,6 +47,8 @@ import type {
 	StreamOptions,
 } from "@earendil-works/pi-ai";
 import { getAgentDir, type ModelRegistry } from "@earendil-works/pi-coding-agent";
+import { forwardToTerminal, type TerminalEvent } from "./stream.ts";
+import { emptyUsage } from "./usage.ts";
 
 export const FALLBACK_KEY_PREFIX = "VENICE_API_KEY_";
 const FALLBACK_KEY_RE = /^VENICE_API_KEY_(\d+)$/;
@@ -298,14 +300,7 @@ function errorEvent(message: string): StreamErrorEvent {
 			api: "openai-completions",
 			provider: "venice",
 			model: "unknown",
-			usage: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: 0,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			},
+			usage: emptyUsage(),
 			stopReason: "error",
 			errorMessage: message,
 			timestamp: Date.now(),
@@ -395,49 +390,27 @@ function rotatedAttempt<T extends StreamOptions>(
 				return;
 			}
 
-			let failure: StreamErrorEvent | undefined;
-			let terminal = false;
+			let terminal: TerminalEvent;
 			try {
-				for await (const event of attempt) {
-					if (event.type === "error") {
-						failure = event;
-						break;
-					}
-					out.push(event);
-					if (event.type === "done") {
-						terminal = true;
-						break;
-					}
-				}
+				terminal = await forwardToTerminal(attempt, (event) => out.push(event));
 			} catch (thrown) {
-				// The inner stream normally reports errors as events; treat a thrown iterator as one.
-				failure = errorEvent(thrown instanceof Error ? thrown.message : String(thrown));
+				terminal = errorEvent(thrown instanceof Error ? thrown.message : String(thrown));
 			}
-
-			if (terminal) {
-				out.end();
-				return;
-			}
-
-			if (failure) {
+			if (terminal.type === "error") {
 				const next = nextKeyOnPaymentRequired(
 					keyring,
 					keys,
 					key,
 					tracked.lastStatus(),
-					failure.reason === "error",
+					terminal.reason === "error",
 					options?.signal,
 				);
 				if (next) {
 					key = next;
 					continue;
 				}
-				out.push(failure);
-				out.end();
-				return;
 			}
-
-			// A stream that ended without `done` or `error` cannot produce a result.
+			out.push(terminal);
 			out.end();
 			return;
 		}

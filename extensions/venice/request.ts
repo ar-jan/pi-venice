@@ -7,20 +7,10 @@
  * body, keeps the extension default and every user layer together.
  *
  * Thinking is turned off with `venice_parameters.disable_thinking` for the models whose entry
- * offers "off" without a wire value (see DISABLE_THINKING_MODELS in index.ts). Models that list a
+ * offers "off" without a wire value (see DISABLE_THINKING_MODELS in thinking.ts). Models that list a
  * `"none"` effort, or are verified to honor it unlisted (NONE_EFFORT_MODELS), keep sending
  * `reasoning_effort: "none"`; on the rest the toggle only strips the reasoning text while still
  * billing it, so they do not offer "off".
- *
- * Venice reports cache writes as `prompt_tokens_details.cache_creation_input_tokens`, while pi's
- * OpenAI-completions adapter reads `prompt_tokens_details.cache_write_tokens`. The adapter therefore
- * counts written tokens as plain input and reports no cache-write cost. Wrapping the stream moves
- * them onto `cacheWrite` and recomputes the cost before pi sees each event.
- *
- * Venice also reports what it billed, as a top-level `cost` on the final usage chunk. That total is
- * what pi shows, because a catalog estimate from token counts misses charges outside the token
- * prices: web search adds about $0.01 a request, so a search turn can cost 20 times its tokens. The
- * per-category amounts stay catalog estimates (see applyVeniceReportedCost).
  *
  * Claude caches only up to cache breakpoints, which Venice places itself. Its placement now covers
  * the whole prompt, including a `developer` message and the newest tool result, so each turn is
@@ -48,21 +38,22 @@
  * request prefix, and with it the prompt cache, stays stable between evictions.
  */
 
-import { calculateCost, createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type {
 	Api,
-	AssistantMessage,
-	AssistantMessageEvent,
-	AssistantMessageEventStream,
 	Model,
 	ModelThinkingLevel,
 	OpenAICompletionsCompat,
+	OpenAICompletionsOptions,
 	ProviderEnv,
 	ProviderStreams,
 	SamplingParams,
 	StreamOptions,
-	Usage,
+	TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { observeUsage, type UsageObservation, withVeniceUsage } from "./usage.ts";
+import { isPlainObject } from "./wire.ts";
+
+export { applyVeniceCacheWriteUsage, applyVeniceReportedCost, withVeniceUsage } from "./usage.ts";
 
 /** Venice keeps the first 64 characters, like OpenAI. */
 const PROMPT_CACHE_KEY_MAX_LENGTH = 64;
@@ -90,161 +81,11 @@ export interface VeniceRequestContext {
 	cacheBreakpoints?: boolean;
 	/** Images allowed across the request; defaults to VENICE_MAX_IMAGES_PER_REQUEST. */
 	maxImagesPerRequest?: number;
+	maxImagesPerMessage?: number;
+	/** Pi also encodes images from tool results as user messages on the wire. */
+	lastMessageRole?: TranscriptContext["messages"][number]["role"];
 	/** The model's `compat.promptCacheKeyMode`; "disabled" omits `prompt_cache_key`. */
 	promptCacheKeyMode?: OpenAICompletionsCompat["promptCacheKeyMode"];
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-	const proto = Object.getPrototypeOf(value);
-	return proto === Object.prototype || proto === null;
-}
-
-// =============================================================================
-// Usage and billed cost
-// =============================================================================
-
-/** What the provider's raw chunks reported for the current request beyond what the adapter parses. */
-interface UsageObservation {
-	/** Cache-write tokens (Venice's `cache_creation_input_tokens`). */
-	writes: number;
-	/** Billed cost in dollars, once the final usage chunk has arrived. */
-	billed?: number;
-}
-
-function emptyUsage(): Usage {
-	return {
-		input: 0,
-		output: 0,
-		cacheRead: 0,
-		cacheWrite: 0,
-		totalTokens: 0,
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-	};
-}
-
-/**
- * Cache-write tokens on a raw provider chunk, or `undefined` when the adapter already maps them.
- * Venice sends `prompt_tokens_details.cache_creation_input_tokens` and mirrors it at the top level.
- */
-function rawCacheWrites(chunk: unknown): number | undefined {
-	if (!isPlainObject(chunk) || !isPlainObject(chunk.usage)) return undefined;
-	const usage = chunk.usage;
-	const details = isPlainObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : undefined;
-	// A provider that sends `cache_write_tokens` needs no correction, and counting both would double it.
-	if (details && typeof details.cache_write_tokens === "number") return undefined;
-	const writes = details?.cache_creation_input_tokens ?? usage.cache_creation_input_tokens;
-	return typeof writes === "number" && writes > 0 ? writes : undefined;
-}
-
-/**
- * The billed cost on a raw chunk, from Venice's top-level `cost`: a USD part (bundled credits
- * included as USD) and a DIEM part. Venice prices DIEM one to one with USD (every catalog price lists
- * the same `usd` and `diem` amount), so their sum is the request's cost in the dollars pi shows.
- * `undefined` when the chunk has no cost or any part is not a finite, non-negative number.
- */
-function rawBilledCost(chunk: unknown): number | undefined {
-	if (!isPlainObject(chunk) || !isPlainObject(chunk.cost)) return undefined;
-	const parts = [chunk.cost.usd, chunk.cost.diem].filter((part) => part !== undefined);
-	if (parts.length === 0) return undefined;
-	let total = 0;
-	for (const part of parts) {
-		if (typeof part !== "number" || !Number.isFinite(part) || part < 0) return undefined;
-		total += part;
-	}
-	return total;
-}
-
-function observeUsage(chunk: unknown, observation: UsageObservation): void {
-	const writes = rawCacheWrites(chunk);
-	if (writes !== undefined && writes > observation.writes) observation.writes = writes;
-	const billed = rawBilledCost(chunk);
-	if (billed !== undefined) observation.billed = billed;
-}
-
-/**
- * Move the observed write tokens off `input` and onto `cacheWrite`, then recompute the cost with the
- * model's rates (Venice bills writes above plain input on Claude). Idempotent: usage that already
- * reports writes is left alone, so forwarding an object on several events patches it once.
- */
-export function applyVeniceCacheWriteUsage(usage: Usage, model: Model<Api>, writes: number): void {
-	if (writes <= 0 || usage.cacheWrite > 0) return;
-	const moved = Math.min(writes, usage.input);
-	if (moved <= 0) return;
-	usage.input -= moved;
-	usage.cacheWrite = moved;
-	usage.totalTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
-	calculateCost(model, usage);
-}
-
-/**
- * Make Venice's billed cost the usage total, as pi's types define it ("provider-reported billed cost
- * when supported, otherwise the catalog estimate") and as pi's adapter does for OpenRouter. The
- * per-category amounts keep their catalog estimates, so they can sum to less than the total when
- * Venice bills extras such as web search. Idempotent; without a reported cost the estimate stays.
- */
-export function applyVeniceReportedCost(usage: Usage, billed: number | undefined): void {
-	if (billed === undefined) return;
-	usage.cost.total = billed;
-	usage.cost.totalFromProvider = true;
-}
-
-function eventUsage(event: AssistantMessageEvent): Usage {
-	if (event.type === "done") return event.message.usage;
-	if (event.type === "error") return event.error.usage;
-	return event.partial.usage;
-}
-
-function eventMessage(event: AssistantMessageEvent): AssistantMessage {
-	if (event.type === "done") return event.message;
-	if (event.type === "error") return event.error;
-	return event.partial;
-}
-
-/**
- * Forward a provider stream, correcting usage just before each event reaches pi: cache-write tokens
- * first (which recomputes the estimate), then the billed total. The events carry the adapter's own
- * message objects, so the same correction also reaches the final `done`/`error` message and pi's
- * cost accounting.
- */
-export function withVeniceUsage(
-	stream: AssistantMessageEventStream,
-	model: Model<Api>,
-	observation: UsageObservation,
-): AssistantMessageEventStream {
-	const forwarded = createAssistantMessageEventStream();
-	let last: AssistantMessage | undefined;
-	void (async () => {
-		try {
-			for await (const event of stream) {
-				last = eventMessage(event);
-				const usage = eventUsage(event);
-				applyVeniceCacheWriteUsage(usage, model, observation.writes);
-				applyVeniceReportedCost(usage, observation.billed);
-				forwarded.push(event);
-			}
-		} catch (error) {
-			// pi waits for a terminal event to resolve the response. Adapters emit one themselves, so
-			// this only covers a stream that threw without ending.
-			const failed: AssistantMessage = {
-				...(last ?? {
-					role: "assistant",
-					content: [],
-					api: model.api,
-					provider: model.provider,
-					model: model.id,
-					usage: emptyUsage(),
-					timestamp: Date.now(),
-				}),
-				stopReason: "error",
-				errorMessage: error instanceof Error ? error.message : String(error),
-			};
-			forwarded.push({ type: "error", reason: "error", error: failed });
-		} finally {
-			forwarded.end();
-		}
-	})();
-	return forwarded;
 }
 
 /** Same resolution as pi's adapters: explicit option, then PI_CACHE_RETENTION=long, else short. */
@@ -355,29 +196,37 @@ function withCacheBreakpoints(body: Record<string, unknown>): Record<string, unk
 function withoutNullBytes(value: unknown): unknown {
 	if (typeof value === "string") return value.includes(NUL) ? value.replaceAll(NUL, "") : value;
 	if (Array.isArray(value)) {
-		let changed = false;
-		const next = value.map((item) => {
-			const clean = withoutNullBytes(item);
-			changed ||= clean !== item;
-			return clean;
-		});
-		return changed ? next : value;
+		let next: unknown[] | undefined;
+		for (let i = 0; i < value.length; i++) {
+			const clean = withoutNullBytes(value[i]);
+			if (clean === value[i]) continue;
+			next ??= value.slice();
+			next[i] = clean;
+		}
+		return next ?? value;
 	}
 	if (isPlainObject(value)) {
-		let changed = false;
-		const next: Record<string, unknown> = {};
-		for (const [key, item] of Object.entries(value)) {
-			const clean = withoutNullBytes(item);
-			changed ||= clean !== item;
+		let next: Record<string, unknown> | undefined;
+		for (const key in value) {
+			if (!Object.hasOwn(value, key)) continue;
+			const clean = withoutNullBytes(value[key]);
+			if (clean === value[key]) continue;
+			next ??= { ...value };
 			next[key] = clean;
 		}
-		return changed ? next : value;
+		return next ?? value;
 	}
 	return value;
 }
 
 function isImagePart(part: unknown): boolean {
 	return isPlainObject(part) && (part.type === "image_url" || part.type === "image");
+}
+
+function countImages(content: unknown[]): number {
+	let count = 0;
+	for (const part of content) if (isImagePart(part)) count++;
+	return count;
 }
 
 /** The number of oldest images to omit so that at most `maxImages` remain. */
@@ -387,8 +236,21 @@ export function imagesToOmit(total: number, maxImages: number): number {
 	return Math.min(total, Math.ceil((total - maxImages) / block) * block);
 }
 
+/** Copy an oversized message's content, marking exactly which images were omitted. */
+function omitOldest(content: unknown[], count: number, text: string): unknown[] {
+	const copy = content.slice();
+	for (let i = 0; i < copy.length && count > 0; i++) {
+		if (!isImagePart(copy[i])) continue;
+		copy[i] = { type: "text", text };
+		count--;
+	}
+	return copy;
+}
+
 /**
- * Replace the oldest images with a text placeholder so at most `maxImages` remain.
+ * Apply the per-message cap before counting images toward the request limit. Reject an
+ * oversized new attachment locally rather than silently answering on a subset. Older turns
+ * and grouped tool results must remain replayable, even after switching to a smaller model.
  *
  * Dropping exactly the overflow would turn a different image into a placeholder each time a new one
  * arrives. That image sits early in the transcript, so the prefix would change and nearly the whole
@@ -397,29 +259,45 @@ export function imagesToOmit(total: number, maxImages: number): number {
  * stays cacheable, until the next block is needed. Between `maxImages - block + 1` and `maxImages`
  * images are sent. Messages and content arrays are copied on write; the input is not mutated.
  */
-function limitImages(messages: unknown[], maxImages: number): unknown[] {
+function limitImages(messages: unknown[], context: VeniceRequestContext): unknown[] {
+	const maxImages = context.maxImagesPerRequest ?? VENICE_MAX_IMAGES_PER_REQUEST;
+	const perMessage = context.maxImagesPerMessage ?? Infinity;
+	let result = messages;
 	let total = 0;
-	for (const message of messages) {
-		if (isPlainObject(message) && Array.isArray(message.content)) {
-			for (const part of message.content) if (isImagePart(part)) total++;
-		}
-	}
-	let remaining = imagesToOmit(total, maxImages);
-	if (remaining === 0) return messages;
-
-	const placeholder = { type: "text", text: `(image omitted: Venice accepts at most ${maxImages} images per request)` };
-	const result = [...messages];
-	for (let i = 0; i < messages.length && remaining > 0; i++) {
+	let attached = 0;
+	for (let i = 0; i < messages.length; i++) {
 		const message = messages[i];
 		if (!isPlainObject(message) || !Array.isArray(message.content)) continue;
-		let content: unknown[] | undefined;
-		for (let j = 0; j < message.content.length && remaining > 0; j++) {
-			if (!isImagePart(message.content[j])) continue;
-			content ??= [...message.content];
-			content[j] = { ...placeholder };
-			remaining--;
+		const count = countImages(message.content);
+		if (i === messages.length - 1 && message.role === "user" && context.lastMessageRole !== "toolResult") {
+			const limit = Math.min(perMessage, maxImages);
+			if (count > limit) {
+				throw new Error(
+					`Venice: ${count} images attached. Send at most ${limit} per message or choose another model.`,
+				);
+			}
+			attached = count;
 		}
-		if (content) result[i] = { ...message, content };
+		if (count > perMessage) {
+			const text = `(image omitted: Venice model limit of ${perMessage} per message)`;
+			if (result === messages) result = messages.slice();
+			result[i] = { ...message, content: omitOldest(message.content, count - perMessage, text) };
+		}
+		total += Math.min(count, perMessage);
+	}
+
+	// Block eviction must not eat into the latest user attachments on small request caps.
+	let remaining = Math.min(imagesToOmit(total, maxImages), total - attached);
+	if (remaining === 0) return result;
+	if (result === messages) result = messages.slice();
+	const text = `(image omitted: Venice accepts at most ${maxImages} images per request)`;
+	for (let i = 0; i < result.length && remaining > 0; i++) {
+		const message = result[i];
+		if (!isPlainObject(message) || !Array.isArray(message.content)) continue;
+		const count = Math.min(countImages(message.content), remaining);
+		if (!count) continue;
+		result[i] = { ...message, content: omitOldest(message.content, count, text) };
+		remaining -= count;
 	}
 	return result;
 }
@@ -447,8 +325,7 @@ export function applyVeniceDefaults(payload: unknown, context: VeniceRequestCont
 	const messages = body.messages;
 	if (Array.isArray(messages)) {
 		const clean = withoutNullBytes(messages);
-		const maxImages = context.maxImagesPerRequest ?? VENICE_MAX_IMAGES_PER_REQUEST;
-		const limited = Array.isArray(clean) ? limitImages(clean, maxImages) : clean;
+		const limited = Array.isArray(clean) ? limitImages(clean, context) : clean;
 		if (limited !== messages) body = { ...body, messages: limited };
 	}
 
@@ -487,6 +364,7 @@ function veniceParameterLayers(
 
 function withDefaults<T extends StreamOptions>(
 	options: T | undefined,
+	transcript: TranscriptContext,
 	layers: readonly unknown[],
 	disableThinking: boolean,
 	observation: UsageObservation,
@@ -502,6 +380,8 @@ function withDefaults<T extends StreamOptions>(
 				disableThinking,
 				cacheBreakpoints: usesExplicitCacheBreakpoints(model),
 				maxImagesPerRequest: model.inputLimits?.images?.maxPerRequest,
+				maxImagesPerMessage: model.inputLimits?.images?.maxPerMessage,
+				lastMessageRole: transcript.messages?.at(-1)?.role,
 				promptCacheKeyMode: (model as Model<"openai-completions">).compat?.promptCacheKeyMode,
 			});
 			// Extension `before_provider_request` hooks arrive here and see the prepared body.
@@ -527,27 +407,22 @@ function thinkingOff(model: Model<Api>, level: ModelThinkingLevel): boolean {
 export function withVeniceRequestDefaults(api: ProviderStreams, clamp: ClampThinkingLevel): ProviderStreams {
 	return {
 		...api,
-		stream: (model, context, options) => {
-			// The completions adapter reads `reasoningEffort`; pi uses "off" when it is unset.
-			const requested = (options as { reasoningEffort?: ModelThinkingLevel } | undefined)?.reasoningEffort ?? "off";
-			const level = clamp(model, requested);
+		stream: (model, context, options?: OpenAICompletionsOptions) => {
+			const level = clamp(model, options?.reasoningEffort ?? "off");
 			const layers = veniceParameterLayers(model, level, options?.samplingParams);
 			const observation: UsageObservation = { writes: 0 };
-			return withVeniceUsage(
-				api.stream(model, context, withDefaults(options, layers, thinkingOff(model, level), observation)),
-				model,
-				observation,
-			);
+			const prepared = withDefaults(options, context, layers, thinkingOff(model, level), observation);
+			// Unlike streamSimple, the raw adapter clamps sampling layers but not the wire effort.
+			// Leave an omitted effort unset so models without off still use their own default.
+			if (options?.reasoningEffort !== undefined) prepared.reasoningEffort = level === "off" ? undefined : level;
+			return withVeniceUsage(api.stream(model, context, prepared), model, observation);
 		},
 		streamSimple: (model, context, options) => {
 			const level = clamp(model, options?.reasoning ?? "off");
 			const layers = veniceParameterLayers(model, level, options?.samplingParams);
 			const observation: UsageObservation = { writes: 0 };
-			return withVeniceUsage(
-				api.streamSimple(model, context, withDefaults(options, layers, thinkingOff(model, level), observation)),
-				model,
-				observation,
-			);
+			const prepared = withDefaults(options, context, layers, thinkingOff(model, level), observation);
+			return withVeniceUsage(api.streamSimple(model, context, prepared), model, observation);
 		},
 	};
 }

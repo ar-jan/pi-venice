@@ -33,7 +33,7 @@ the model count and which models were added, removed, or updated. If the current
 model whose entry changed, the session switches to the refreshed entry right away. Its thinking
 level is kept, except that a configured level the old entry could not offer (for example a default
 of `off`) now takes effect. If the refresh fails, the cached models stay in use and the error is
-shown.
+shown. A response with no usable chat models cannot replace a previously populated chat catalog.
 
 Pi refreshes catalogs in the background only in interactive and RPC mode: print mode (`pi -p`)
 reads the cache, and `pi update --models` does not refresh extension catalogs. The command also
@@ -76,6 +76,7 @@ Venice accepts PNG and JPEG images only (no WebP) for decision models: `jev-late
 System One `assets`, while `clef-api` and other decision models take them in `images` (up to 4).
 Decision models are beta on Venice; if the decision catalog request fails during a refresh, chat
 models still refresh normally and previously cached decision models stay in place.
+`/venice-refresh-models` reports this fallback; background refreshes stay quiet.
 
 ## TEE models
 
