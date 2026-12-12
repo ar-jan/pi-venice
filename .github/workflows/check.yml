@@ -1,0 +1,48 @@
+name: Pi compatibility
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Pi ${{ matrix.pi }} / Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: ${{ matrix.pi == 'latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pi: '1.9.0'
+            node: '22.19.0'
+          - pi: locked
+            node: '26'
+          - pi: latest
+            node: '26'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Install locked dependencies
+        if: matrix.pi == 'locked'
+        run: npm ci --ignore-scripts
+      - name: Install selected Pi release
+        if: matrix.pi != 'locked'
+        env:
+          PI_VERSION: ${{ matrix.pi }}
+        run: |
+          npm install --ignore-scripts --save-dev --save-exact \
+            "@earendil-works/pi-ai@$PI_VERSION" \
+            "@earendil-works/pi-coding-agent@$PI_VERSION" \
+            "@earendil-works/pi-tui@$PI_VERSION"
+      - run: npm ls --depth=0
+      - run: npm run check

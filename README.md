@@ -48,14 +48,20 @@ pi -p /venice-refresh-models
 ## Development
 
 ```bash
-pi -ne -e .           # one run with only this checkout loaded
-pi install .          # or install the working copy in place
-npm test              # unit and integration tests (Node 22.6+)
-npm run typecheck     # tsc --noEmit
-npm run check         # both
+pi -ne -e .              # one run with only this checkout loaded
+pi install .             # or install the working copy in place
+npm ci --ignore-scripts  # install development dependencies (Node 22.19.0+)
+npm test                 # unit and integration tests
+npm run typecheck        # tsc --noEmit
+npm run check            # both
 ```
 
-The integration tests (`test/integration.test.ts`) run the provider's request pipeline through pi's
-real OpenAI-completions adapter against a local mock of Venice's chat endpoint; they make no network
-requests. The dev dependencies pin the pi packages the tests and typecheck run against; keep them at
-the pi release you target (`npm install -D @earendil-works/pi-ai@latest @earendil-works/pi-coding-agent@latest`).
+The integration tests use a local chat endpoint and mocked Venice responses, including when
+running tools through Pi's codemode sandbox. They require no Venice API key.
+
+CI runs `npm run check` against the minimum supported Pi version and the version in the lockfile.
+A non-blocking job also checks the latest release. To update the development target:
+
+```bash
+npm install -D @earendil-works/pi-ai@latest @earendil-works/pi-coding-agent@latest @earendil-works/pi-tui@latest
+```
