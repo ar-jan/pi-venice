@@ -33,6 +33,7 @@ import {
 	withClassifierKeyRotation,
 	withKeyRotation,
 } from "../extensions/venice/keyring.ts";
+import { isolateKeyEnvironment } from "./helpers/keys.ts";
 
 const zeroUsage = () => ({
 	input: 0,
@@ -143,23 +144,7 @@ async function drain(stream: AssistantMessageEventStream): Promise<AssistantMess
 	return await stream.result();
 }
 
-// Keep shell credentials out of key lists and assertion output.
-function keyEnvNames(): string[] {
-	return Object.keys(process.env).filter((name) => /^(?:VENICE_API_KEY(?:_\d+)?|PV_TEST_UNSET_KEY)$/i.test(name));
-}
-
-let savedKeyEnv: NodeJS.ProcessEnv;
-
-beforeEach(() => {
-	const names = keyEnvNames();
-	savedKeyEnv = Object.fromEntries(names.map((name) => [name, process.env[name]]));
-	for (const name of names) delete process.env[name];
-});
-
-afterEach(() => {
-	for (const name of keyEnvNames()) delete process.env[name];
-	Object.assign(process.env, savedKeyEnv);
-});
+isolateKeyEnvironment();
 
 describe("candidateKeys", () => {
 	it("uses the primary key alone when no fallback is configured", () => {
