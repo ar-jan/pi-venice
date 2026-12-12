@@ -205,11 +205,11 @@ describe("describeCatalogChange", () => {
 });
 
 describe("/venice-refresh-models", () => {
-	it("warns when Pi discards the catalog during persistence, even if a later command publishes", async (t) => {
+	async function registeredCommand(cached: AnyModel[]) {
 		const credentials = new InMemoryCredentialStore();
 		await credentials.modify("venice", async () => ({ type: "api_key", key: "test-key" }));
 		const modelsStore = new InMemoryModelsStore();
-		await modelsStore.write("venice", { models: [model("old")], checkedAt: 1 });
+		await modelsStore.write("venice", { models: cached, checkedAt: 1 });
 		const models = createModels({ credentials, modelsStore });
 		let runCommand!: (args: string, ctx: unknown) => Promise<void>;
 		registerVenice({
@@ -221,6 +221,43 @@ describe("/venice-refresh-models", () => {
 			},
 		} as never);
 		await models.refresh({ providers: ["venice"], allowNetwork: false });
+		const notifications: Notification[] = [];
+		const ctx = {
+			hasUI: true,
+			ui: { notify: (message: string, level: string) => notifications.push({ message, level }) },
+			modelRegistry: {
+				getProviderAuth: models.getAuth.bind(models),
+				getModelsOfType: models.getModelsOfType.bind(models),
+				refresh: models.refresh.bind(models),
+			},
+		};
+		return { models, modelsStore, runCommand, ctx, notifications };
+	}
+
+	it("warns about cached decisions only on the affected refresh", async (t) => {
+		const { runCommand, ctx, notifications, models } = await registeredCommand([model("old"), classifier("jev-latest")]);
+		let fail = true;
+		t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+			if (String(input).includes("type=decision")) {
+				return fail ? new Response(null, { status: 503 }) : Response.json({ data: [{ id: "clef-api", model_spec: {} }] });
+			}
+			return Response.json({ data: [{ id: "new", model_spec: { capabilities: { supportsFunctionCalling: true } } }] });
+		});
+		await runCommand("", ctx);
+		assert.equal(notifications[0]?.level, "warning");
+		assert.match(notifications[0]!.message, /Added: new/);
+		assert.match(notifications[0]!.message, /using cached decision models/);
+		assert.ok(models.getModelOfType("classifier", "venice", "jev-latest"));
+
+		fail = false;
+		await runCommand("", ctx);
+		assert.equal(notifications[1]?.level, "info");
+		assert.doesNotMatch(notifications[1]!.message, /cached decision models/);
+		assert.ok(models.getModelOfType("classifier", "venice", "clef-api"));
+	});
+
+	it("warns when Pi discards the catalog during persistence, even if a later command publishes", async (t) => {
+		const { models, modelsStore, runCommand, ctx, notifications } = await registeredCommand([model("old")]);
 		t.mock.method(globalThis, "fetch", async () => Response.json({
 			data: [{ id: "new", model_spec: { capabilities: { supportsFunctionCalling: true } } }],
 		}));
@@ -232,16 +269,6 @@ describe("/venice-refresh-models", () => {
 			t.mock.method(modelsStore, "write", waitForAbort, { times: 1 });
 		});
 
-		const notifications: Notification[] = [];
-		const ctx = {
-			hasUI: true,
-			ui: { notify: (message: string, level: string) => notifications.push({ message, level }) },
-			modelRegistry: {
-				getProviderAuth: models.getAuth.bind(models),
-				getModelsOfType: models.getModelsOfType.bind(models),
-				refresh: models.refresh.bind(models),
-			},
-		};
 		await runCommand("", {
 			...ctx,
 			modelRegistry: {

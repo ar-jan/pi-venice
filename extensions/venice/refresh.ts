@@ -28,6 +28,22 @@ const MAX_LISTED_IDS = 10;
 
 type NotifyLevel = "info" | "warning" | "error";
 
+interface RefreshCommand {
+	published: boolean;
+	decisionWarning?: string;
+}
+
+const activeCommand = new AsyncLocalStorage<RefreshCommand>();
+
+/** Only the explicit refresh that encountered the fallback should report it. */
+export function noteDecisionFallback(hasCache: boolean): void {
+	const command = activeCommand.getStore();
+	if (!command) return;
+	command.decisionWarning = hasCache
+		? "Decision catalog unavailable; using cached decision models."
+		: "Decision catalog unavailable; no decision models cached.";
+}
+
 /** Notifications are no-ops without a UI (print and JSON modes); write those to stderr. */
 function report(ctx: ExtensionCommandContext, message: string, level: NotifyLevel): void {
 	if (ctx.hasUI) ctx.ui.notify(message, level);
@@ -137,7 +153,6 @@ async function applyToCurrentModel(
 /** Register the dynamic provider and report a command's success once Pi accepts its fetched catalog. */
 export function registerProviderWithRefreshCommand(pi: ExtensionAPI, provider: Provider): void {
 	const providerId = provider.id;
-	const activeCommand = new AsyncLocalStorage<{ published: boolean }>();
 	pi.registerProvider({
 		...provider,
 		refreshModels(context) {
@@ -170,7 +185,7 @@ export function registerProviderWithRefreshCommand(pi: ExtensionAPI, provider: P
 				...ctx.modelRegistry.getModelsOfType("classifier", providerId),
 			];
 			const before = catalogModels();
-			const command = { published: false };
+			const command: RefreshCommand = { published: false };
 			let result: Awaited<ReturnType<ExtensionCommandContext["modelRegistry"]["refresh"]>>;
 			try {
 				result = await activeCommand.run(command, () =>
@@ -202,7 +217,8 @@ export function registerProviderWithRefreshCommand(pi: ExtensionAPI, provider: P
 
 			const lines = describeCatalogChange(before, catalogModels());
 			lines.push(...(await applyToCurrentModel(pi, ctx, providerId)));
-			report(ctx, lines.join("\n"), "info");
+			if (command.decisionWarning) lines.push(command.decisionWarning);
+			report(ctx, lines.join("\n"), command.decisionWarning ? "warning" : "info");
 		},
 	});
 }

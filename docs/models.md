@@ -76,6 +76,7 @@ Venice accepts PNG and JPEG images only (no WebP) for decision models: `jev-late
 System One `assets`, while `clef-api` and other decision models take them in `images` (up to 4).
 Decision models are beta on Venice; if the decision catalog request fails during a refresh, chat
 models still refresh normally and previously cached decision models stay in place.
+`/venice-refresh-models` reports this fallback; background refreshes stay quiet.
 
 ## TEE models
 
