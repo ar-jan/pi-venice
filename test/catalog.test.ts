@@ -367,10 +367,10 @@ describe("catalog refresh", () => {
 		assert.equal(registry.findOfType("classifier", "venice", "jev-latest"), undefined);
 		assert.deepEqual(await registry.getAvailableOfType("classifier", "venice"), []);
 		assert.equal(registry.find("venice", "grok-4-20")?.id, "grok-4-20");
-		assert.equal(registry.find("venice", "grok-4-20")?.label, "private");
+		assert.equal(registry.find("venice", "grok-4-20")?.name, "Test Model (private)");
 	});
 
-	it("sorts models sharing a display name deterministically by label then id and persists labels", async (t) => {
+	it("sorts models deterministically by name then id", async (t) => {
 		const credentials = new InMemoryCredentialStore();
 		await credentials.modify("venice", async () => ({ type: "api_key", key: "test-key" }));
 		const modelsStore = new InMemoryModelsStore();
@@ -401,22 +401,22 @@ describe("catalog refresh", () => {
 		const result = await registry.refresh({ providers: ["venice"], allowNetwork: true });
 		assert.equal(result.errors.size, 0);
 		assert.deepEqual(
-			registry.getModelsOfType("chat", "venice").map((model) => ({ id: model.id, name: model.name, label: model.label })),
+			registry.getModelsOfType("chat", "venice").map((model) => ({ id: model.id, name: model.name })),
 			[
-				{ id: "a-glm-5-3", name: "GLM 5.3", label: "private" },
-				{ id: "z-ai-glm-5-3", name: "GLM 5.3", label: "private" },
-				{ id: "e2ee-glm-5-3-p", name: "GLM 5.3", label: "private, TEE" },
+				{ id: "a-glm-5-3", name: "GLM 5.3 (private)" },
+				{ id: "z-ai-glm-5-3", name: "GLM 5.3 (private)" },
+				{ id: "e2ee-glm-5-3-p", name: "GLM 5.3 (private, TEE)" },
 			],
 		);
 
 		const persisted = await modelsStore.read("venice");
 		assert.deepEqual(
-			persisted?.models.map((model) => ({ id: model.id, label: model.label })),
+			persisted?.models.map((model) => ({ id: model.id, name: model.name })),
 			[
-				{ id: "a-glm-5-3", label: "private" },
-				{ id: "z-ai-glm-5-3", label: "private" },
-				{ id: "e2ee-glm-5-3-p", label: "private, TEE" },
-				{ id: "jev-latest", label: "anonymized" },
+				{ id: "a-glm-5-3", name: "GLM 5.3 (private)" },
+				{ id: "z-ai-glm-5-3", name: "GLM 5.3 (private)" },
+				{ id: "e2ee-glm-5-3-p", name: "GLM 5.3 (private, TEE)" },
+				{ id: "jev-latest", name: "Jev (System One) (anonymized)" },
 			],
 		);
 	});
@@ -428,8 +428,7 @@ describe("toPiClassifierModel", () => {
 		assert.deepEqual(model, {
 			type: "classifier",
 			id: "jev-latest",
-			name: "Jev (System One)",
-			label: "anonymized",
+			name: "Jev (System One) (anonymized)",
 			api: "typesafe-system-one",
 			provider: "venice",
 			baseUrl: "https://api.venice.ai/api/v1",
@@ -449,8 +448,7 @@ describe("toPiClassifierModel", () => {
 		assert.deepEqual(model, {
 			type: "classifier",
 			id: "clef-api",
-			name: "Clef (System One)",
-			label: "private",
+			name: "Clef (System One) (private)",
 			api: "typesafe-system-one",
 			provider: "venice",
 			baseUrl: "https://api.venice.ai/api/v1",
@@ -461,12 +459,12 @@ describe("toPiClassifierModel", () => {
 		});
 	});
 
-	it("includes deprecation dates in classifier labels", () => {
+	it("includes deprecation dates in classifier names", () => {
 		const model = toPiClassifierModel(
 			veniceDecisionModel("jev-latest", { deprecation: { removesAt: "2099-03-15T00:00:00Z" } }) as never,
 		);
-		assert.equal(model?.name, "Jev (System One)");
-		assert.equal(model?.label, "anonymized, deprecated 2099-03-15");
+		assert.equal(model?.name, "Jev (System One) (anonymized, deprecated 2099-03-15)");
+		assert.equal(model?.label, undefined);
 	});
 
 	it("honors explicit supportsVision: false in capabilities", () => {
@@ -495,10 +493,9 @@ describe("toPiModel", () => {
 			veniceModel({ supportsE2EE: true, supportsTeeAttestation: true }, "e2ee-glm-5-3-flash") as never,
 		);
 		assert.equal(model?.id, "e2ee-glm-5-3-flash");
-		assert.equal(model?.name, "Test Model");
-		assert.equal(model?.label, "private, TEE");
+		assert.equal(model?.name, "Test Model (private, TEE)");
+		assert.equal(model?.label, undefined);
 		assert.doesNotMatch(model!.name, /E2EE/i);
-		assert.doesNotMatch(model!.label!, /E2EE/i);
 	});
 
 	it("omits a model whose tool calling is verified broken", () => {
@@ -527,11 +524,11 @@ describe("toPiModel", () => {
 	it("keeps models that support tool calling", () => {
 		const model = toPiModel(veniceModel() as never);
 		assert.equal(model?.id, "grok-4-20");
-		assert.equal(model?.name, "Test Model");
-		assert.equal(model?.label, "private");
+		assert.equal(model?.name, "Test Model (private)");
+		assert.equal(model?.label, undefined);
 	});
 
-	it("labels anonymized and deprecated models cleanly", () => {
+	it("tags anonymized and deprecated models cleanly", () => {
 		const anonymized = toPiModel(
 			veniceModel({}, "claude-opus-4-5", {}, {
 				name: "Claude Opus 4.5",
@@ -539,8 +536,8 @@ describe("toPiModel", () => {
 				deprecation: { removesAt: "2099-01-22T00:00:00Z" },
 			}) as never,
 		);
-		assert.equal(anonymized?.name, "Claude Opus 4.5");
-		assert.equal(anonymized?.label, "anonymized, deprecated 2099-01-22");
+		assert.equal(anonymized?.name, "Claude Opus 4.5 (anonymized, deprecated 2099-01-22)");
+		assert.equal(anonymized?.label, undefined);
 
 		const fallbackPrivacy = toPiModel(
 			veniceModel({ supportsTeeAttestation: true }, "e2ee-test", {}, {
@@ -548,38 +545,43 @@ describe("toPiModel", () => {
 				deprecation: { date: "2099-06-01" },
 			}) as never,
 		);
-		assert.equal(fallbackPrivacy?.name, "Test Model");
-		assert.equal(fallbackPrivacy?.label, "anonymized, TEE, deprecated 2099-06-01");
+		assert.equal(fallbackPrivacy?.name, "Test Model (anonymized, TEE, deprecated 2099-06-01)");
 
 		const rfc2822 = toPiModel(
 			veniceModel({}, "rfc-date", {}, {
 				deprecation: { removesAt: "Wed, 22 Jan 2099 00:00:00 GMT" },
 			}) as never,
 		);
-		assert.equal(rfc2822?.label, "private, deprecated 2099-01-22");
+		assert.equal(rfc2822?.name, "Test Model (private, deprecated 2099-01-22)");
 
 		const unparseable = toPiModel(
 			veniceModel({}, "tbd-date", {}, {
 				deprecation: { removesAt: "soon" },
 			}) as never,
 		);
-		assert.equal(unparseable?.label, "private, deprecated");
+		assert.equal(unparseable?.name, "Test Model (private, deprecated)");
 
 		const nonStringDeprecation = toPiModel(
 			veniceModel({}, "bad-date", {}, {
 				deprecation: { removesAt: 12345 },
 			}) as never,
 		);
-		assert.equal(nonStringDeprecation?.label, "private");
+		assert.equal(nonStringDeprecation?.name, "Test Model (private)");
 	});
 
 	it("falls back to id for empty or non-string display names and ignores missing ids", () => {
-		assert.equal(toPiModel(veniceModel({}, "empty-name", {}, { name: "" }) as never)?.name, "empty-name");
-		assert.equal(toPiModel(veniceModel({}, "blank-name", {}, { name: "   " }) as never)?.name, "blank-name");
-		assert.equal(toPiModel(veniceModel({}, "num-name", {}, { name: 42 }) as never)?.name, "num-name");
-		assert.equal(toPiModel(veniceModel({}, "obj-name", {}, { name: { en: "X" } }) as never)?.name, "obj-name");
-		assert.equal(toPiClassifierModel(veniceDecisionModel("jev-latest", { name: "" }) as never)?.name, "jev-latest");
-		assert.equal(toPiClassifierModel(veniceDecisionModel("jev-latest", { name: 99 }) as never)?.name, "jev-latest");
+		assert.equal(toPiModel(veniceModel({}, "empty-name", {}, { name: "" }) as never)?.name, "empty-name (private)");
+		assert.equal(toPiModel(veniceModel({}, "blank-name", {}, { name: "   " }) as never)?.name, "blank-name (private)");
+		assert.equal(toPiModel(veniceModel({}, "num-name", {}, { name: 42 }) as never)?.name, "num-name (private)");
+		assert.equal(toPiModel(veniceModel({}, "obj-name", {}, { name: { en: "X" } }) as never)?.name, "obj-name (private)");
+		assert.equal(
+			toPiClassifierModel(veniceDecisionModel("jev-latest", { name: "" }) as never)?.name,
+			"jev-latest (anonymized)",
+		);
+		assert.equal(
+			toPiClassifierModel(veniceDecisionModel("jev-latest", { name: 99 }) as never)?.name,
+			"jev-latest (anonymized)",
+		);
 		assert.equal(toPiModel(veniceModel({}, "") as never), undefined);
 		assert.equal(toPiModel({ ...veniceModel(), id: 123 } as never), undefined);
 		assert.equal(toPiClassifierModel(veniceDecisionModel("") as never), undefined);
@@ -587,8 +589,7 @@ describe("toPiModel", () => {
 
 	it("marks TEE attestation without E2EE", () => {
 		const model = toPiModel(veniceModel({ supportsTeeAttestation: true }) as never);
-		assert.equal(model?.name, "Test Model");
-		assert.equal(model?.label, "private, TEE");
+		assert.equal(model?.name, "Test Model (private, TEE)");
 	});
 
 	it("offers off without a map entry on a model verified to honor disable_thinking", () => {

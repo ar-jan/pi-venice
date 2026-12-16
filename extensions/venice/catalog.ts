@@ -120,23 +120,28 @@ function modelDisplayName(spec: NonNullable<VeniceModel["model_spec"]>, fallback
 	return name || fallbackId;
 }
 
-function modelLabel(spec: NonNullable<VeniceModel["model_spec"]>, deprecationTag: string | undefined): string {
+function modelTags(spec: NonNullable<VeniceModel["model_spec"]>, deprecationTag: string | undefined): string[] {
 	const privacy = spec.privacy === "private" ? "private" : "anonymized";
 	const tags: string[] = [privacy];
 	if (spec.capabilities?.supportsTeeAttestation) tags.push("TEE");
 	if (deprecationTag) tags.push(deprecationTag);
-	return tags.join(", ");
+	return tags;
 }
 
 const MODEL_COLLATOR = new Intl.Collator("en");
 
-function compareModels(
-	a: { id: string; name: string; label?: string },
-	b: { id: string; name: string; label?: string },
-): number {
+function splitTaggedName(name: string): [base: string, tags: string] {
+	const open = name.lastIndexOf(" (");
+	if (open < 0 || !name.endsWith(")")) return [name, ""];
+	return [name.slice(0, open), name.slice(open + 2, -1)];
+}
+
+function compareModels(a: { id: string; name: string }, b: { id: string; name: string }): number {
+	const [aBase, aTags] = splitTaggedName(a.name);
+	const [bBase, bTags] = splitTaggedName(b.name);
 	return (
-		MODEL_COLLATOR.compare(a.name, b.name) ||
-		MODEL_COLLATOR.compare(a.label ?? "", b.label ?? "") ||
+		MODEL_COLLATOR.compare(aBase, bBase) ||
+		MODEL_COLLATOR.compare(aTags, bTags) ||
 		MODEL_COLLATOR.compare(a.id, b.id)
 	);
 }
@@ -176,13 +181,13 @@ export function toPiModel(model: VeniceModel): Model<"openai-completions"> | und
 	// E2EE-capable models stay. Venice runs them in TEE-only mode unless a request carries its E2EE
 	// headers (`X-Venice-TEE-*`) with client-encrypted messages, which this provider never sends: the
 	// model runs in an attested enclave, but the request reaches Venice as plaintext like any other.
-	// Their labels are therefore tagged "TEE" below, never "E2EE". The extension does not verify the
+	// Their names are therefore tagged "TEE" below, never "E2EE". The extension does not verify the
 	// enclave's attestation itself; the tag reflects Venice's catalog.
 
 	const deprecation = parseDeprecation(spec.deprecation, Date.now());
 	if (deprecation.removed) return undefined;
 
-	const label = modelLabel(spec, deprecation.tag);
+	const tags = modelTags(spec, deprecation.tag);
 	const pricing = spec.pricing ?? {};
 	const thinking = thinkingConfig(model.id, caps);
 	const { contextWindow, maxTokens } = modelLimits(spec);
@@ -191,8 +196,7 @@ export function toPiModel(model: VeniceModel): Model<"openai-completions"> | und
 
 	return {
 		id: model.id,
-		name: modelDisplayName(spec, model.id),
-		label,
+		name: `${modelDisplayName(spec, model.id)} (${tags.join(", ")})`,
 		api: "openai-completions",
 		provider: PROVIDER_ID,
 		baseUrl: BASE_URL,
@@ -246,7 +250,7 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 	const deprecation = parseDeprecation(spec.deprecation, Date.now());
 	if (deprecation.removed) return undefined;
 
-	const label = modelLabel(spec, deprecation.tag);
+	const tags = modelTags(spec, deprecation.tag);
 	const contextWindow =
 		spec.maxTotalTokens && spec.maxTotalTokens > 0
 			? spec.maxTotalTokens
@@ -266,8 +270,7 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 	return {
 		type: "classifier",
 		id: model.id,
-		name: modelDisplayName(spec, model.id),
-		label,
+		name: `${modelDisplayName(spec, model.id)} (${tags.join(", ")})`,
 		api: "typesafe-system-one",
 		provider: PROVIDER_ID,
 		baseUrl: BASE_URL,

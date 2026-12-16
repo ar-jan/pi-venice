@@ -10,10 +10,9 @@
  *   Pi `classifier` models using Pi's built-in TypeSafe System One client (`POST /systemone`),
  *   available through codemode `models.classify` and `ctx.modelRegistry.classify`. They do not appear
  *   in `/model`, and Venice accepts PNG/JPEG images only (no WebP) for them.
- * - Every model carries a Pi `label` with Venice's privacy tier ("private" or "anonymized"), plus
+ * - Every model name is marked "(private)" or "(anonymized)" after Venice's privacy tier, plus
  *   "TEE" for models that run in an attested enclave and "deprecated YYYY-MM-DD" when scheduled for
- *   removal, keeping `name` clean while `/model`, `/scoped-models`, `/model` completion, and
- *   `--list-models` display or match the label.
+ *   removal.
  * - Requests disable Venice's own system prompt, carry a per-session `prompt_cache_key`, turn
  *   thinking off with `venice_parameters.disable_thinking` on the models verified to honor it, and
  *   place Claude cache breakpoints on the system prompt and the last turn (see request.ts).
