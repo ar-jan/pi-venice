@@ -90,7 +90,8 @@ export function createVeniceProvider(options: VeniceProviderOptions = {}): Provi
 		auth: { apiKey: veniceApiKeyAuth(getRegistry) },
 		models: [],
 		fetchModels: (context) => fetchVeniceModels(context, systemOne !== undefined, options.decisionTimeoutMs),
-		api: veniceApi(keyring),
+		// Name the API so Pi 1.11+ routes models.json chats through Venice even with an empty catalog.
+		api: { "openai-completions": veniceApi(keyring) },
 		...(systemOne
 			? { classifiers: { "typesafe-system-one": withClassifierKeyRotation(systemOne, keyring) } }
 			: {}),

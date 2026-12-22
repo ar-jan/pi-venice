@@ -453,6 +453,7 @@ describe("toPiClassifierModel", () => {
 			provider: "venice",
 			baseUrl: "https://api.venice.ai/api/v1",
 			input: ["text", "image"],
+			inputLimits: { images: { maxPerRequest: 4 } },
 			cost: { input: 0.05, output: 0.05, cacheRead: 0, cacheWrite: 0 },
 			contextWindow: 32_768,
 			compat: { imageInput: "images", sendImageOptInHeader: false },
@@ -472,6 +473,7 @@ describe("toPiClassifierModel", () => {
 			veniceDecisionModel("clef-text-only", { capabilities: { supportsVision: false } }) as never,
 		);
 		assert.deepEqual(model?.input, ["text"]);
+		assert.equal(model?.inputLimits, undefined);
 	});
 
 	it("skips offline, removed, and non-decision entries", () => {

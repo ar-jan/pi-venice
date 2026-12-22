@@ -4,6 +4,9 @@ import type { ClassifierContext, ClassifierModel } from "@earendil-works/pi-ai";
 import { borrowedSystemOne } from "../extensions/venice/classify.ts";
 import { toPiClassifierModel } from "../extensions/venice/index.ts";
 import { Keyring, withClassifierKeyRotation } from "../extensions/venice/keyring.ts";
+import { isolateKeyEnvironment } from "./helpers/keys.ts";
+
+isolateKeyEnvironment();
 
 const ALLOWED_TOP_LEVEL_KEYS = new Set(["model", "state", "questions", "assets", "images"]);
 
@@ -97,6 +100,44 @@ describe("Venice System One payload guard", () => {
 			assert.equal((expectedImageField === "assets" ? "images" : "assets") in req.body, false);
 		});
 	}
+
+	it("caps Clef at four images before upload while leaving Jev assets uncapped", async (t) => {
+		const classifier = borrowedSystemOne();
+		assert.ok(classifier);
+
+		let lastBody: Record<string, unknown> | undefined;
+		const fetch = t.mock.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+			lastBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			return Response.json({ answers: { approved: { type: "noul", noul: 0.9 } } });
+		});
+
+		const atLimit = await classifier.classify(
+			decisionModel("clef-api"),
+			{ ...boolContext, images: Array(4).fill(samplePng) },
+			{ apiKey: "venice-key", fetch },
+		);
+		assert.equal(atLimit.stopReason, "stop");
+		assert.equal(fetch.mock.callCount(), 1);
+		assert.equal((lastBody?.images as unknown[] | undefined)?.length, 4);
+
+		const overLimit = await classifier.classify(
+			decisionModel("clef-api"),
+			{ ...boolContext, images: Array(5).fill(samplePng) },
+			{ apiKey: "venice-key", fetch },
+		);
+		assert.equal(fetch.mock.callCount(), 1);
+		assert.equal(overLimit.stopReason, "error");
+		assert.match(overLimit.errorMessage ?? "", /at most 4 images/);
+
+		const jevFive = await classifier.classify(
+			decisionModel("jev-latest"),
+			{ ...boolContext, images: Array(5).fill(samplePng) },
+			{ apiKey: "venice-key", fetch },
+		);
+		assert.equal(jevFive.stopReason, "stop");
+		assert.equal(fetch.mock.callCount(), 2);
+		assert.equal(Object.keys((lastBody?.assets as Record<string, unknown>) ?? {}).length, 5);
+	});
 
 	it("rotates keys end-to-end through the borrowed classifier on HTTP 402", async () => {
 		const base = borrowedSystemOne();

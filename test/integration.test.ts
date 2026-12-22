@@ -8,10 +8,13 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { normalizeContext } from "@earendil-works/pi-ai";
+import { InMemoryCredentialStore, InMemoryModelsStore, normalizeContext, PI_AI_VERSION } from "@earendil-works/pi-ai";
 import type {
 	AssistantMessage,
 	AssistantMessageEventStream,
@@ -20,7 +23,8 @@ import type {
 	SimpleStreamOptions,
 	Usage,
 } from "@earendil-works/pi-ai";
-import { toPiModel, veniceApi } from "../extensions/venice/index.ts";
+import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createVeniceProvider, toPiModel, veniceApi } from "../extensions/venice/index.ts";
 import { Keyring } from "../extensions/venice/keyring.ts";
 
 // =============================================================================
@@ -252,6 +256,31 @@ const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - e
 // =============================================================================
 
 describe("request body through the real adapter", () => {
+	it("routes a models.json chat through Venice before the catalog loads", async (t) => {
+		if (/^1\.(9|10)\./.test(PI_AI_VERSION)) return t.skip("Pi before 1.11 routes by catalog entries only");
+
+		const dir = await mkdtemp(join(tmpdir(), "pi-venice-routing-"));
+		t.after(() => rm(dir, { recursive: true, force: true }));
+		const modelsPath = join(dir, "models.json");
+		const venice = { baseUrl, api: "openai-completions", models: [{ id: "custom-chat" }] };
+		await writeFile(modelsPath, JSON.stringify({ providers: { venice } }));
+		const credentials = new InMemoryCredentialStore();
+		await credentials.modify("venice", async () => ({ type: "api_key", key: "key-1" }));
+		const runtime = await ModelRuntime.create({ credentials, modelsPath, modelsStore: new InMemoryModelsStore() });
+		const registry = new ModelRegistry(runtime);
+		const refresh = t.mock.method(runtime, "refresh");
+		registry.registerProvider(createVeniceProvider());
+		await refresh.mock.calls[0]?.result;
+
+		const model = registry.find("venice", "custom-chat");
+		assert.ok(model);
+		assert.equal(model.baseUrl, baseUrl);
+		const message = await runtime.completeSimple(model, userContext());
+		assert.equal(message.stopReason, "stop");
+		assert.equal(received.length, 1);
+		assert.deepEqual(received[0]!.body.venice_parameters, { include_venice_system_prompt: false });
+	});
+
 	it("adds the Venice defaults to the body pi builds", async () => {
 		const { message } = await run(veniceApi(new Keyring()), claude(), userContext(), {
 			apiKey: "key-1",

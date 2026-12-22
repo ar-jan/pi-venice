@@ -260,7 +260,8 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 					? spec.availableContextTokens
 					: DEFAULT_DECISION_CONTEXT_WINDOW;
 	// Live decision entries omit `capabilities` while Venice's swagger documents image input for
-	// both current models (`jev-latest` and `clef-api`); honor an explicit `supportsVision: false`.
+	// current decision models (e.g. `jev-latest`, `jev-1-16-0`, `clef-api`); honor an explicit
+	// `supportsVision: false`.
 	const vision = spec.capabilities?.supportsVision !== false;
 	const compat: SystemOneCompat = {
 		imageInput: model.id.startsWith("jev") ? "assets" : "images",
@@ -275,6 +276,8 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 		provider: PROVIDER_ID,
 		baseUrl: BASE_URL,
 		input: vision ? ["text", "image"] : ["text"],
+		// Pi 1.11+ checks the model's limit before upload. Venice caps `images`, not Jev's `assets`.
+		...(vision && compat.imageInput === "images" ? { inputLimits: { images: { maxPerRequest: 4 } } } : {}),
 		cost: modelCost(spec.pricing),
 		contextWindow,
 		compat,

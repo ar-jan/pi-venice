@@ -59,7 +59,7 @@ use it (along with any `providers.venice.headers`) for `/augment/*` requests.
 
 ## Decision models
 
-Venice's decision models (`jev-latest`, `clef-api`) are discovered from `GET /models?type=decision`
+Venice's decision models (e.g. `jev-latest`, `clef-api`) are discovered from `GET /models?type=decision`
 and registered as Pi `classifier` models using Venice's `POST /systemone` endpoint. Like other
 decision models in Pi, they do not appear in `/model`; call them through codemode
 `models.classify()` or from extensions via `ctx.modelRegistry.classify()`.
@@ -67,8 +67,10 @@ decision models in Pi, they do not appear in `/model`; call them through codemod
 Key rotation on HTTP 402 applies to decision requests the same way it does to chat requests (see
 [Key rotation](key-rotation.md)).
 
-Venice accepts PNG and JPEG images only (no WebP) for decision models: `jev-latest` takes images as
+Venice accepts PNG and JPEG images only (no WebP) for decision models: `jev-*` models take images as
 System One `assets`, while `clef-api` and other decision models take them in `images` (up to 4).
+To override a discovered decision model's settings (such as `inputLimits`) in Pi 1.11+, use
+`providers.venice.classifierModelOverrides` in `~/.pi/agent/models.json`.
 Decision models are beta on Venice; if the decision catalog request fails during a refresh, chat
 models still refresh normally and previously cached decision models stay in place.
 `/venice-refresh-models` reports this fallback; background refreshes stay quiet.

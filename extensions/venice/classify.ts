@@ -6,8 +6,8 @@
  * and usage parsing aligned with Pi without duplicating internal helpers.
  *
  * Pi's extension loader maps `@earendil-works/pi-ai/providers/all` onto the host package,
- * whereas `@earendil-works/pi-ai/api/*` is not mapped and `@earendil-works/pi-ai/compat`
- * only re-exports chat streaming APIs.
+ * whereas `@earendil-works/pi-ai/api/*` is not mapped and Pi 1.9–1.10's `@earendil-works/pi-ai/compat`
+ * does not expose classifier APIs (`getClassifierApiProvider` was added in Pi 1.11.0).
  */
 
 import type { ProviderClassifier } from "@earendil-works/pi-ai";
