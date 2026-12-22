@@ -73,6 +73,28 @@ Decision models are beta on Venice; if the decision catalog request fails during
 models still refresh normally and previously cached decision models stay in place.
 `/venice-refresh-models` reports this fallback; background refreshes stay quiet.
 
+### Override decision models (Pi 1.11.0+)
+
+Use `providers.venice.classifierModelOverrides` in `~/.pi/agent/models.json` to customize a discovered
+model without replacing its catalog entry. For example, to reject requests with more than two
+images locally instead of allowing Venice's maximum of four:
+
+```json
+{
+  "providers": {
+    "venice": {
+      "classifierModelOverrides": {
+        "clef-api": {
+          "inputLimits": { "images": { "maxPerRequest": 2 } }
+        }
+      }
+    }
+  }
+}
+```
+
+Pi ignores unknown model IDs. Use `modelOverrides` for chat models instead.
+
 ## TEE models
 
 Venice's `e2ee-*` models run inside a Trusted Execution Environment (Intel TDX, NVIDIA confidential
