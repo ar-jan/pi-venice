@@ -473,6 +473,7 @@ describe("toPiClassifierModel", () => {
 			veniceDecisionModel("clef-text-only", { capabilities: { supportsVision: false } }) as never,
 		);
 		assert.deepEqual(model?.input, ["text"]);
+		assert.equal(model?.inputLimits, undefined);
 	});
 
 	it("skips offline, removed, and non-decision entries", () => {

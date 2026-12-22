@@ -260,7 +260,8 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 					? spec.availableContextTokens
 					: DEFAULT_DECISION_CONTEXT_WINDOW;
 	// Live decision entries omit `capabilities` while Venice's swagger documents image input for
-	// both current models (`jev-latest` and `clef-api`); honor an explicit `supportsVision: false`.
+	// current decision models (e.g. `jev-latest`, `jev-1-16-0`, `clef-api`); honor an explicit
+	// `supportsVision: false`.
 	const vision = spec.capabilities?.supportsVision !== false;
 	const compat: SystemOneCompat = {
 		imageInput: model.id.startsWith("jev") ? "assets" : "images",
