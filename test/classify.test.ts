@@ -98,6 +98,21 @@ describe("Venice System One payload guard", () => {
 		});
 	}
 
+	it("rejects a fifth Clef image before uploading any images", async (t) => {
+		const classifier = borrowedSystemOne();
+		assert.ok(classifier);
+		const fetch = t.mock.fn(async () => Response.json({}));
+		const result = await classifier.classify(
+			decisionModel("clef-api"),
+			{ ...boolContext, images: Array(5).fill(samplePng) },
+			{ apiKey: "venice-key", fetch },
+		);
+
+		assert.equal(fetch.mock.callCount(), 0);
+		assert.equal(result.stopReason, "error");
+		assert.match(result.errorMessage ?? "", /at most 4 images/);
+	});
+
 	it("rotates keys end-to-end through the borrowed classifier on HTTP 402", async () => {
 		const base = borrowedSystemOne();
 		assert.ok(base);
