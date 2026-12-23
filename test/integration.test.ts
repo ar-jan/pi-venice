@@ -14,7 +14,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { InMemoryCredentialStore, InMemoryModelsStore, normalizeContext, PI_AI_VERSION } from "@earendil-works/pi-ai";
+import { InMemoryCredentialStore, InMemoryModelsStore, normalizeContext } from "@earendil-works/pi-ai";
 import type {
 	AssistantMessage,
 	AssistantMessageEventStream,
@@ -257,8 +257,6 @@ const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - e
 
 describe("request body through the real adapter", () => {
 	it("routes a models.json chat through Venice before the catalog loads", async (t) => {
-		if (/^1\.(9|10)\./.test(PI_AI_VERSION)) return t.skip("Pi before 1.11 routes by catalog entries only");
-
 		const dir = await mkdtemp(join(tmpdir(), "pi-venice-routing-"));
 		t.after(() => rm(dir, { recursive: true, force: true }));
 		const modelsPath = join(dir, "models.json");

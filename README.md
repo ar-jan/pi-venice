@@ -4,7 +4,7 @@
 
 ## Install
 
-Requires Pi 1.9.0 or later.
+Requires Pi 1.11.0 or later.
 
 ```bash
 pi install git:github.com/ar-jan/pi-venice

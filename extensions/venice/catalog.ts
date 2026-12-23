@@ -276,7 +276,7 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 		provider: PROVIDER_ID,
 		baseUrl: BASE_URL,
 		input: vision ? ["text", "image"] : ["text"],
-		// Pi 1.11+ checks the model's limit before upload. Venice caps `images`, not Jev's `assets`.
+		// Pi checks the model's limit before upload. Venice caps `images`, not Jev's `assets`.
 		...(vision && compat.imageInput === "images" ? { inputLimits: { images: { maxPerRequest: 4 } } } : {}),
 		cost: modelCost(spec.pricing),
 		contextWindow,

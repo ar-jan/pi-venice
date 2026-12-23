@@ -69,7 +69,7 @@ Key rotation on HTTP 402 applies to decision requests the same way it does to ch
 
 Venice accepts PNG and JPEG images only (no WebP) for decision models: `jev-*` models take images as
 System One `assets`, while `clef-api` and other decision models take them in `images` (up to 4).
-To override a discovered decision model's settings (such as `inputLimits`) in Pi 1.11+, use
+To override a discovered decision model's settings (such as `inputLimits`) use
 `providers.venice.classifierModelOverrides` in `~/.pi/agent/models.json`.
 Decision models are beta on Venice; if the decision catalog request fails during a refresh, chat
 models still refresh normally and previously cached decision models stay in place.

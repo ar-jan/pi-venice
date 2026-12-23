@@ -99,7 +99,7 @@ non-Venice chat models.
 
 ## Codemode
 
-In Pi 1.9.0+, run `return await api("venice")` in a `codemode` script to see descriptions and
+Run `return await api("venice")` in a `codemode` script to see descriptions and
 TypeScript signatures for the enabled tools in the `venice_augment` namespace (aliases `venice`,
 `augment`). This lookup does not send a request to Venice.
 
