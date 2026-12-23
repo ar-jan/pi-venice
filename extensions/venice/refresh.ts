@@ -31,18 +31,18 @@ type NotifyLevel = "info" | "warning" | "error";
 
 interface RefreshCommand {
 	published: boolean;
-	decisionWarning?: string;
+	warnings: string[];
 }
 
 const activeCommand = new AsyncLocalStorage<RefreshCommand>();
 
 /** Only the explicit refresh that encountered the fallback should report it. */
-export function noteDecisionFallback(hasCache: boolean): void {
+export function noteCatalogFallback(type: "decision" | "image" | "inpaint", hasCache: boolean): void {
 	const command = activeCommand.getStore();
 	if (!command) return;
-	command.decisionWarning = hasCache
-		? "Decision catalog unavailable; using cached decision models."
-		: "Decision catalog unavailable; no decision models cached.";
+	const name = { decision: "Decision", image: "Image generation", inpaint: "Image edit" }[type];
+	const models = `${name.toLowerCase()} models`;
+	command.warnings.push(`${name} catalog unavailable; ${hasCache ? `using cached ${models}` : `no ${models} cached`}.`);
 }
 
 /** Notifications are no-ops without a UI (print and JSON modes); write those to stderr. */
@@ -56,16 +56,21 @@ function modelKey(model: AnyModel): string {
 }
 
 function modelLabel(model: AnyModel): string {
-	return isModelType(model, "classifier") ? `${model.id} (decision)` : model.id;
+	if (isModelType(model, "classifier")) return `${model.id} (decision)`;
+	if (isModelType(model, "image")) return `${model.id} (image)`;
+	return model.id;
 }
 
 function formatModelCount(models: readonly AnyModel[]): string {
 	const chat = models.filter((model) => isModelType(model, "chat")).length;
 	const decision = models.filter((model) => isModelType(model, "classifier")).length;
+	const image = models.filter((model) => isModelType(model, "image")).length;
 	const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-	if (decision === 0) return plural(chat, "model");
-	if (chat === 0) return plural(decision, "decision model");
-	return `${plural(chat, "model")}, ${plural(decision, "decision model")}`;
+	return [
+		chat || (!decision && !image) ? plural(chat, "model") : "",
+		decision ? plural(decision, "decision model") : "",
+		image ? plural(image, "image model") : "",
+	].filter(Boolean).join(", ");
 }
 
 function listIds(label: string, ids: string[]): string | undefined {
@@ -180,9 +185,10 @@ export function registerProviderWithRefreshCommand(pi: ExtensionAPI, provider: P
 			const catalogModels = (): AnyModel[] => [
 				...ctx.modelRegistry.getModelsOfType("chat", providerId),
 				...ctx.modelRegistry.getModelsOfType("classifier", providerId),
+				...ctx.modelRegistry.getModelsOfType("image", providerId),
 			];
 			const before = catalogModels();
-			const command: RefreshCommand = { published: false };
+			const command: RefreshCommand = { published: false, warnings: [] };
 			let result: Awaited<ReturnType<ExtensionCommandContext["modelRegistry"]["refresh"]>>;
 			try {
 				result = await activeCommand.run(command, () =>
@@ -214,8 +220,8 @@ export function registerProviderWithRefreshCommand(pi: ExtensionAPI, provider: P
 
 			const lines = describeCatalogChange(before, catalogModels());
 			lines.push(...(await applyToCurrentModel(pi, ctx, providerId)));
-			if (command.decisionWarning) lines.push(command.decisionWarning);
-			report(ctx, lines.join("\n"), command.decisionWarning ? "warning" : "info");
+			lines.push(...command.warnings.sort());
+			report(ctx, lines.join("\n"), command.warnings.length ? "warning" : "info");
 		},
 	});
 }

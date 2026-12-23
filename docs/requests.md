@@ -35,7 +35,7 @@ are unaffected.
 
 ## Cost
 
-Venice reports the billed cost of every request at the end of the response stream, split into a USD
+Venice reports the billed cost of every chat request at the end of the response stream, split into a USD
 and a DIEM part. Pi shows their sum as the request's cost (`usage.cost.total`, marked
 `totalFromProvider`), the same way it reports OpenRouter's billed cost. Venice prices DIEM one to one
 with USD, so the sum is in the same dollars as the catalog prices.
@@ -47,6 +47,9 @@ charges they add up to less than the total. A request that ends without Venice's
 when it is aborted, keeps the catalog estimate.
 
 ## Images
+
+These limits apply to chat inputs. For generation, editing and per-image pricing, see
+[Image generation and editing](images.md).
 
 For a single message, the extension uses the model's [advertised image limit](https://docs.venice.ai/guides/features/vision)
 (`capabilities.maxImages`, usually 10, or 1 for single-image models). If you attach too many

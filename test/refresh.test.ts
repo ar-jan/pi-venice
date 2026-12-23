@@ -15,7 +15,7 @@ import {
 	type ModelThinkingLevel,
 	type Provider,
 } from "@earendil-works/pi-ai";
-import registerVenice, { toPiClassifierModel, toPiModel } from "../extensions/venice/index.ts";
+import registerVenice, { toPiClassifierModel, toPiImageModel, toPiModel } from "../extensions/venice/index.ts";
 import { describeCatalogChange, registerProviderWithRefreshCommand } from "../extensions/venice/refresh.ts";
 
 function model(id: string, options: { efforts?: string[]; input?: number } = {}): Model<Api> {
@@ -130,7 +130,7 @@ function harness(options: {
 		},
 		modelRegistry: {
 			getProviderAuth: async () => ("auth" in options ? options.auth : { auth: { apiKey: "key" } }),
-			getModelsOfType: (type: "chat" | "classifier", provider: string) => {
+			getModelsOfType: (type: "chat" | "classifier" | "image", provider: string) => {
 				assert.equal(provider, "venice");
 				return catalog.filter((entry) => isModelType(entry, type));
 			},
@@ -238,7 +238,9 @@ describe("/venice-refresh-models", () => {
 		const { runCommand, ctx, notifications, models } = await registeredCommand([model("old"), classifier("jev-latest")]);
 		let fail = true;
 		t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
-			if (String(input).includes("type=decision")) {
+			const type = new URL(String(input)).searchParams.get("type");
+			if (type === "image" || type === "inpaint") return Response.json({ data: [{ id: `z-${type}`, type, model_spec: {} }] });
+			if (type === "decision") {
 				return fail ? new Response(null, { status: 503 }) : Response.json({ data: [{ id: "clef-api", model_spec: {} }] });
 			}
 			return Response.json({ data: [{ id: "new", model_spec: { capabilities: { supportsFunctionCalling: true } } }] });
@@ -256,11 +258,38 @@ describe("/venice-refresh-models", () => {
 		assert.ok(models.getModelOfType("classifier", "venice", "clef-api"));
 	});
 
+	it("reports independent image fallback and includes fresh images in counts and changes", async (t) => {
+		const old = toPiImageModel({ type: "inpaint", id: "old-edit", model_spec: {} })!;
+		const { models, modelsStore, runCommand, ctx, notifications } = await registeredCommand([model("old"), old]);
+		let stage = 0;
+		t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+			const type = new URL(String(input)).searchParams.get("type");
+			if (type === "inpaint" && stage === 0) return new Response(null, { status: 503 });
+			if (type === "image" && stage === 1) return Response.json({ data: [] });
+			const id = type === "text" ? "old" : type;
+			return Response.json({ data: [{ id, type, model_spec: { capabilities: { supportsFunctionCalling: true } } }] });
+		});
+		await runCommand("", ctx);
+		assert.equal(notifications[0]?.level, "warning");
+		assert.match(notifications[0]!.message, /2 image models/);
+		assert.match(notifications[0]!.message, /image \(image\)/);
+		assert.match(notifications[0]!.message, /using cached image edit models/);
+		assert.ok(models.getModelOfType("image", "venice", "old-edit"));
+		stage++;
+		await runCommand("", ctx);
+		assert.match(notifications[1]!.message, /using cached image generation models/);
+		assert.doesNotMatch(notifications[1]!.message, /cached image edit/);
+		assert.match(notifications[1]!.message, /Removed: old-edit \(image\)/);
+		assert.deepEqual((await modelsStore.read("venice"))?.models.map((m) => m.id), ["old", "decision", "image", "inpaint"]);
+	});
+
 	it("warns when Pi discards the catalog during persistence, even if a later command publishes", async (t) => {
 		const { models, modelsStore, runCommand, ctx, notifications } = await registeredCommand([model("old")]);
-		t.mock.method(globalThis, "fetch", async () => Response.json({
-			data: [{ id: "new", model_spec: { capabilities: { supportsFunctionCalling: true } } }],
-		}));
+		t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+			const type = new URL(String(input)).searchParams.get("type");
+			const id = type === "text" ? "new" : `z-${type}`;
+			return Response.json({ data: [{ id, type, model_spec: { capabilities: { supportsFunctionCalling: true } } }] });
+		});
 		const writeStarted = new Promise<void>((resolve) => {
 			const waitForAbort: typeof modelsStore.write = async (_id, _entry, options) => {
 				resolve();

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ClassifierContext, ClassifierModel } from "@earendil-works/pi-ai";
-import { borrowedSystemOne } from "../extensions/venice/classify.ts";
-import { toPiClassifierModel } from "../extensions/venice/index.ts";
-import { Keyring, withClassifierKeyRotation } from "../extensions/venice/keyring.ts";
+import { createVeniceProvider, toPiClassifierModel } from "../extensions/venice/index.ts";
 import { isolateKeyEnvironment } from "./helpers/keys.ts";
 
 isolateKeyEnvironment();
@@ -40,21 +38,18 @@ const boolContext: ClassifierContext = {
 
 const samplePng = { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" };
 
-describe("borrowedSystemOne", () => {
-	it("returns a classifier on the pinned Pi version", () => {
-		const classifier = borrowedSystemOne();
-		assert.equal(typeof classifier?.classify, "function");
+describe("Venice System One classifier", () => {
+	it("registers the classifier on the pinned Pi version", () => {
+		assert.equal(typeof createVeniceProvider().classify, "function");
 	});
-});
 
-describe("Venice System One payload guard", () => {
 	for (const [id, expectedImageField] of [
 		["jev-latest", "assets"],
 		["clef-api", "images"],
 	] as const) {
 		it(`sends Venice-valid System One payloads for ${id} (with image and bool→noul)`, async () => {
-			const classifier = borrowedSystemOne();
-			assert.ok(classifier);
+			const classifier = createVeniceProvider();
+			assert.ok(classifier.classify);
 			const model = decisionModel(id);
 
 			const requests: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
@@ -102,8 +97,8 @@ describe("Venice System One payload guard", () => {
 	}
 
 	it("caps Clef at four images before upload while leaving Jev assets uncapped", async (t) => {
-		const classifier = borrowedSystemOne();
-		assert.ok(classifier);
+		const classifier = createVeniceProvider();
+		assert.ok(classifier.classify);
 
 		let lastBody: Record<string, unknown> | undefined;
 		const fetch = t.mock.fn(async (_input: string | URL | Request, init?: RequestInit) => {
@@ -139,10 +134,9 @@ describe("Venice System One payload guard", () => {
 		assert.equal(Object.keys((lastBody?.assets as Record<string, unknown>) ?? {}).length, 5);
 	});
 
-	it("rotates keys end-to-end through the borrowed classifier on HTTP 402", async () => {
-		const base = borrowedSystemOne();
-		assert.ok(base);
-		const classifier = withClassifierKeyRotation(base, new Keyring());
+	it("rotates keys end-to-end through the registered classifier on HTTP 402", async () => {
+		const classifier = createVeniceProvider();
+		assert.ok(classifier.classify);
 		const model = decisionModel("jev-latest");
 
 		const seenKeys: string[] = [];

@@ -35,19 +35,16 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { authorizedOutsideKey, candidateKeys, type Keyring, nextKeyOnPaymentRequired } from "./keyring.ts";
-import { isPlainObject, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "./wire.ts";
+import { cleanText, isPlainObject, parseVeniceError, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "./wire.ts";
 
 export { extractBilledUsage } from "./usage.ts";
-export { isPlainObject, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "./wire.ts";
+export { cleanText, isPlainObject, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "./wire.ts";
 
 /** Upper bound for `structuredContent` text returned to `codemode` scripts (matches Pi's `bash` tool). */
 export const STRUCTURED_OUTPUT_MAX_BYTES = 1024 * 1024;
 
 /** Maximum lines shown in the expanded TUI preview for a text tool result. */
 const EXPANDED_PREVIEW_LINES = 20;
-
-/** Maximum length of a fallback plain-text HTTP error snippet. */
-const MAX_ERROR_SNIPPET_LENGTH = 300;
 
 /** Shared namespace grouping Venice augment tools in `codemode` and `tool_search`. */
 export const VENICE_AUGMENT_NAMESPACE: ToolNamespace = {
@@ -133,61 +130,6 @@ function formatTimeout(timeoutMs: number): string {
 	return timeoutMs >= 1000 && timeoutMs % 1000 === 0 ? `${timeoutMs / 1000}s` : `${timeoutMs}ms`;
 }
 
-function collectDetailedErrors(details: Record<string, unknown>, prefix = ""): string[] {
-	const parts: string[] = [];
-	if (Array.isArray(details._errors)) {
-		for (const item of details._errors) {
-			if (typeof item === "string" && item.trim()) {
-				parts.push(prefix ? `${prefix}: ${item.trim()}` : item.trim());
-			}
-		}
-	}
-	for (const [key, value] of Object.entries(details)) {
-		if (key === "_errors") continue;
-		const nextPrefix = prefix ? `${prefix}.${key}` : key;
-		if (isPlainObject(value)) {
-			parts.push(...collectDetailedErrors(value, nextPrefix));
-		} else if (typeof value === "string" && value.trim()) {
-			parts.push(`${nextPrefix}: ${value.trim()}`);
-		}
-	}
-	return parts;
-}
-
-function sanitizeErrorSnippet(text: string): string {
-	const singleLine = cleanText(text).replace(/\s+/g, " ").trim();
-	return singleLine.length > MAX_ERROR_SNIPPET_LENGTH
-		? `${singleLine.slice(0, MAX_ERROR_SNIPPET_LENGTH)}...`
-		: singleLine;
-}
-
-/** Extract a concise, terminal-safe error message from a failed Venice HTTP response. */
-export function extractVeniceErrorDetail(rawText: string): string {
-	const trimmed = rawText.trim();
-	if (!trimmed) return "";
-	try {
-		const parsed: unknown = JSON.parse(trimmed);
-		if (isPlainObject(parsed)) {
-			const primary =
-				typeof parsed.error === "string" && parsed.error.trim()
-					? cleanText(parsed.error).replace(/\s+/g, " ").trim()
-					: typeof parsed.message === "string" && parsed.message.trim()
-						? cleanText(parsed.message).replace(/\s+/g, " ").trim()
-						: "";
-			const detailList = isPlainObject(parsed.details) ? collectDetailedErrors(parsed.details) : [];
-			const detailText = cleanText(detailList.join("; ")).replace(/\s+/g, " ").trim();
-			if (primary && detailText && !primary.includes(detailText)) {
-				return sanitizeErrorSnippet(`${primary} (${detailText})`);
-			}
-			if (primary) return sanitizeErrorSnippet(primary);
-			if (detailText) return sanitizeErrorSnippet(detailText);
-		}
-	} catch {
-		// Fall through to plain-text snippet (e.g. HTML from a gateway/proxy).
-	}
-	return sanitizeErrorSnippet(trimmed);
-}
-
 function abortOrTimeoutError(
 	action: string,
 	timeoutMs: number,
@@ -218,7 +160,7 @@ async function formatVeniceHttpError(
 		if (aborted) throw aborted;
 		// Ignore other body read failures; status code still identifies the failure.
 	}
-	const detail = extractVeniceErrorDetail(rawText);
+	const { detail } = parseVeniceError(rawText);
 	return detail ? `${action} failed (HTTP ${response.status}): ${detail}` : `${action} failed (HTTP ${response.status})`;
 }
 
@@ -313,19 +255,6 @@ export async function postVeniceAugmentJson(
 // =============================================================================
 // Output cleaning, truncation, and spilling
 // =============================================================================
-
-/**
- * Normalize line endings and strip C0/C1 control characters except `\n` and `\t`.
- *
- * Preserves leading indentation and trailing whitespace so markdown code blocks and parsed
- * documents stay intact while removing NUL bytes (which Venice's chat API rejects in transcripts)
- * and terminal escape characters.
- */
-export function cleanText(value: string): string {
-	return value
-		.replace(/\r\n?/g, "\n")
-		.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "");
-}
 
 export interface SpilledTextOutput {
 	/** Model-facing text (including truncation notice when truncated). */

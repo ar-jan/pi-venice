@@ -2,8 +2,8 @@
 
 ## Model catalog
 
-Models are fetched from Venice's live catalog (`GET /models?type=text`), limited to models that
-support tool calling, and cached in `models-store.json`.
+Chat models are fetched from Venice's live catalog (`GET /models?type=text`) and limited to models
+that support tool calling. Chat, decision and image models are cached in `models-store.json`.
 
 - Every model name is marked `(private)` or `(anonymized)` after Venice's privacy tier, plus `TEE`
   for models that run in an attested enclave and `deprecated YYYY-MM-DD` when scheduled for removal,
@@ -53,9 +53,17 @@ For a Venice-compatible gateway, set `providers.venice.baseUrl` in `~/.pi/agent/
 }
 ```
 
-Pi uses that base URL for chat and decision requests, catalog discovery requests
-`/models?type=text` and `/models?type=decision` under the same URL, and [Venice tools](tools.md)
-use it (along with any `providers.venice.headers`) for `/augment/*` requests.
+Pi uses that base URL for chat, decision and image requests, all four catalog lists and
+[Venice tools](tools.md). Image requests also honor provider and per-model headers.
+
+## Image models
+
+[Generate and edit images](images.md) through codemode or an extension. Venice's `image` and
+`inpaint` catalogs are both registered as Pi `image` models, separate from chat and decision models.
+`/venice-refresh-models` includes them in its counts. Each optional catalog (decision, image
+generation, image edit) refreshes independently alongside chat. If a list times out, fails or
+returns no usable entries, its cached models are kept. Explicit refreshes report these fallbacks;
+background refreshes stay quiet.
 
 ## Decision models
 
@@ -69,7 +77,7 @@ Key rotation on HTTP 402 applies to decision requests the same way it does to ch
 
 Venice accepts PNG and JPEG images only (no WebP) for decision models: `jev-*` models take images as
 System One `assets`, while `clef-api` and other decision models take them in `images` (up to 4).
-To override a discovered decision model's settings (such as `inputLimits`) in Pi 1.11+, use
+To override a discovered decision model's settings (such as `inputLimits`), use
 `providers.venice.classifierModelOverrides` in `~/.pi/agent/models.json`.
 Decision models are beta on Venice; if the decision catalog request fails during a refresh, chat
 models still refresh normally and previously cached decision models stay in place.

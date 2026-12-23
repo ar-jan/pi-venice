@@ -7,8 +7,9 @@ import { createModels, getSupportedThinkingLevels, InMemoryCredentialStore, InMe
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import registerVenice, {
 	createVeniceProvider,
-	DECISION_MODELS_TIMEOUT_MS,
+	OPTIONAL_MODELS_TIMEOUT_MS,
 	toPiClassifierModel,
+	toPiImageModel,
 	toPiModel,
 } from "../extensions/venice/index.ts";
 
@@ -108,10 +109,12 @@ describe("catalog refresh", () => {
 		const result = await registry.refresh({ providers: ["venice"], allowNetwork: true });
 
 		assert.equal(result.errors.size, 0);
-		assert.equal(fetch.mock.callCount(), 2);
+		assert.equal(fetch.mock.callCount(), 4);
 		const urls = fetch.mock.calls.map((call) => String(call.arguments[0])).sort();
 		assert.deepEqual(urls, [
 			"https://gateway.example/venice/v1/models?type=decision",
+			"https://gateway.example/venice/v1/models?type=image",
+			"https://gateway.example/venice/v1/models?type=inpaint",
 			"https://gateway.example/venice/v1/models?type=text",
 		]);
 		for (const call of fetch.mock.calls) {
@@ -119,6 +122,40 @@ describe("catalog refresh", () => {
 		}
 		assert.equal(registry.find("venice", "grok-4-20")?.baseUrl, baseUrl);
 		assert.equal(registry.findOfType("classifier", "venice", "jev-latest")?.baseUrl, baseUrl);
+	});
+
+	it("isolates wrong-type, malformed and stalled image lists even without the classifier client", async (t) => {
+		const credentials = new InMemoryCredentialStore();
+		await credentials.modify("venice", async () => ({ type: "api_key", key: "test-key" }));
+		const modelsStore = new InMemoryModelsStore();
+		const generator = toPiImageModel({ type: "image", id: "cached", model_spec: {} })!;
+		await modelsStore.write("venice", { models: [generator], checkedAt: 1 });
+		const models = createModels({ credentials, modelsStore });
+		models.setProvider(createVeniceProvider({ systemOne: undefined }));
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		let stage = 0;
+		let started!: () => void;
+		const waiting = new Promise<void>((resolve) => { started = resolve; });
+		t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+			const type = new URL(String(input)).searchParams.get("type");
+			if (type === "text") return Response.json({ data: [veniceModel({}, "chat-" + stage)] });
+			if (type === "inpaint") return Response.json({ data: [{ type, id: "editor-" + stage, model_spec: {} }] });
+			assert.equal(type, "image");
+			if (stage === 0) return Response.json({ data: [veniceModel(), { type: "inpaint", id: "wrong", model_spec: {} }] });
+			if (stage === 1) return Response.json({ data: {} });
+			started();
+			return new Promise<Response>((_, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
+		});
+		for (; stage < 3; stage++) {
+			const refresh = models.refresh({ providers: ["venice"], allowNetwork: true, force: true });
+			if (stage === 2) {
+				await waiting;
+				t.mock.timers.tick(OPTIONAL_MODELS_TIMEOUT_MS);
+			}
+			assert.equal((await refresh).errors.size, 0);
+			const stored = await modelsStore.read("venice");
+			assert.deepEqual(stored?.models.map((m) => m.id), ["chat-" + stage, "cached", "editor-" + stage]);
+		}
 	});
 
 	it("keeps chat models refreshing and preserves cached classifiers when the decision list fails", async (t) => {
@@ -228,8 +265,8 @@ describe("catalog refresh", () => {
 		const refreshPromise = registry.refresh({ providers: ["venice"], allowNetwork: true, signal: interactive.signal });
 		await decisionPending;
 		// Advance to the decision timeout — still well before the 15s interactive deadline.
-		assert.ok(DECISION_MODELS_TIMEOUT_MS < 15_000);
-		t.mock.timers.tick(DECISION_MODELS_TIMEOUT_MS);
+		assert.ok(OPTIONAL_MODELS_TIMEOUT_MS < 15_000);
+		t.mock.timers.tick(OPTIONAL_MODELS_TIMEOUT_MS);
 
 		const result = await refreshPromise;
 		assert.equal(interactive.signal.aborted, false);
@@ -288,7 +325,7 @@ describe("catalog refresh", () => {
 
 		const refreshPromise = registry.refresh({ providers: ["venice"], allowNetwork: true, signal: interactive.signal });
 		await decisionPending;
-		t.mock.timers.tick(DECISION_MODELS_TIMEOUT_MS);
+		t.mock.timers.tick(OPTIONAL_MODELS_TIMEOUT_MS);
 
 		const result = await refreshPromise;
 		assert.equal(result.aborted, false);

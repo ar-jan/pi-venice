@@ -8,9 +8,7 @@ import { describe, it } from "node:test";
 import { Text } from "@earendil-works/pi-tui";
 import {
 	AUGMENT_ANNOTATIONS,
-	cleanText,
 	extractBilledUsage,
-	extractVeniceErrorDetail,
 	postVeniceAugmentJson,
 	resolveVeniceEndpoint,
 	truncateStructuredText,
@@ -60,11 +58,6 @@ describe("validateScrapeUrl", () => {
 });
 
 describe("augment helpers", () => {
-	it("normalizes line endings and strips control characters while preserving indentation", () => {
-		const raw = "  \tline 1  \r\n\u0000\u001b[31mline\u0007 2\r\t  line 3\u007f\u0085";
-		assert.equal(cleanText(raw), "  \tline 1  \n[31mline 2\n\t  line 3");
-	});
-
 	it("truncates structured text on UTF-8 code-point boundaries without splitting emoji", () => {
 		const input = "a😀b"; // 1 + 4 + 1 = 6 UTF-8 bytes
 		assert.deepEqual(truncateStructuredText(input, 6), { content: input, truncated: false });
@@ -73,35 +66,6 @@ describe("augment helpers", () => {
 		assert.deepEqual(truncateStructuredText(input, 2), { content: "a", truncated: true });
 		assert.deepEqual(truncateStructuredText(input, 1), { content: "a", truncated: true });
 		assert.deepEqual(truncateStructuredText("😀", 1), { content: "", truncated: true });
-	});
-
-	it("extracts Venice StandardError, DetailedError, and plain-text fallback messages", () => {
-		assert.equal(
-			extractVeniceErrorDetail(JSON.stringify({ error: "Reddit blocks automated access." })),
-			"Reddit blocks automated access.",
-		);
-		assert.equal(
-			extractVeniceErrorDetail(
-				JSON.stringify({
-					error: "Invalid request parameters",
-					details: { url: { _errors: ["Must be a valid URL"] } },
-				}),
-			),
-			"Invalid request parameters (url: Must be a valid URL)",
-		);
-		assert.equal(extractVeniceErrorDetail("<html>\n  502 Bad Gateway\n</html>"), "<html> 502 Bad Gateway </html>");
-		assert.equal(
-			extractVeniceErrorDetail(
-				JSON.stringify({
-					error: "Bad\u001b[31m\u0000\ninput",
-					details: { url: { _errors: ["bad\u0007\r\nvalue"] } },
-				}),
-			),
-			"Bad[31m input (url: bad value)",
-		);
-		const longError = extractVeniceErrorDetail(JSON.stringify({ error: "x".repeat(400) }));
-		assert.equal(longError.length, 303);
-		assert.ok(longError.endsWith("..."));
 	});
 
 	it("maps Venice cost object to Pi Usage only when present and valid", () => {
