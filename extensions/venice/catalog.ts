@@ -1,4 +1,4 @@
-/** Discover Venice chat and decision models and map their catalog entries to Pi models. */
+/** Discover Venice chat, decision and image models and map their catalog entries to Pi models. */
 import {
 	type ClassifierModel,
 	isModelType,
@@ -7,6 +7,7 @@ import {
 	type SystemOneCompat,
 } from "@earendil-works/pi-ai";
 import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
+import { EDIT_API, GENERATE_API, imageFields, type VeniceImageModel, type VeniceImageSpec } from "./image-model.ts";
 import { noteDecisionFallback } from "./refresh.ts";
 import { VENICE_MAX_IMAGES_PER_REQUEST } from "./request.ts";
 import { thinkingConfig } from "./thinking.ts";
@@ -29,7 +30,7 @@ interface VenicePrice {
 interface VeniceModel {
 	id: string;
 	type?: string;
-	model_spec?: {
+	model_spec?: VeniceImageSpec & {
 		name?: string;
 		privacy?: string;
 		offline?: boolean;
@@ -281,6 +282,32 @@ export function toPiClassifierModel(model: VeniceModel): ClassifierModel<"typesa
 		cost: modelCost(spec.pricing),
 		contextWindow,
 		compat,
+	};
+}
+
+/** Both operations are Pi image models, but routing and cached fallback use separate API IDs. */
+export function toPiImageModel(model: VeniceModel): VeniceImageModel | undefined {
+	if (!model || typeof model.id !== "string" || !model.id.trim()) return undefined;
+	if (model.type !== "image" && model.type !== "inpaint") return undefined;
+	const spec = model.model_spec;
+	if (!spec || typeof spec !== "object" || Array.isArray(spec) || spec.offline) return undefined;
+	const deprecation = parseDeprecation(spec.deprecation, Date.now());
+	if (deprecation.removed) return undefined;
+
+	const edit = model.type === "inpaint";
+	const tags = modelTags(spec, deprecation.tag);
+	if (edit) tags.push("edit");
+	return {
+		type: "image",
+		id: model.id,
+		name: `${modelDisplayName(spec, model.id)} (${tags.join(", ")})`,
+		api: edit ? EDIT_API : GENERATE_API,
+		provider: PROVIDER_ID,
+		baseUrl: BASE_URL,
+		input: edit ? ["text", "image"] : ["text"],
+		output: ["image"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		...imageFields(spec, edit),
 	};
 }
 
