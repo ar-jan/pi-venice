@@ -40,6 +40,7 @@ pi -p /venice-refresh-models
 
 - [Key rotation](docs/key-rotation.md) — fallback keys, HTTP 402 failover, and `/venice-key`
 - [Models](docs/models.md) — catalog discovery, refresh and cache behavior, gateway `baseUrl`, decision models, and TEE models
+- [Image generation and editing](docs/images.md) — choosing models, codemode examples, sizing and estimated cost
 - [Thinking](docs/thinking.md) — thinking levels, `off` support, and verified model lists
 - [Venice parameters](docs/venice-parameters.md) — per-model `venice_parameters` in `models.json`
 - [Requests](docs/requests.md) — prompt caching, Claude cache breakpoints, billed cost, image limits, and message handling
