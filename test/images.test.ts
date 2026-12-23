@@ -95,19 +95,51 @@ describe("Venice image adapter", () => {
 		}
 	});
 
-	it("keeps blurred images but discards blocked and malformed successes", async () => {
+	it("keeps blurred images but discards blocked and malformed successes while keeping responseId", async () => {
 		const api = veniceImages(new Keyring());
 		const blurred = await api.generateImages(model, context, { ...auth, fetch: async () => ok({ "x-venice-is-blurred": "true" }) });
 		assert.equal(blurred.stopReason, "stop");
 		assert.deepEqual(blurred.output[0], image);
 		assert.match(JSON.stringify(blurred.output[1]), /blurred/);
-		for (const response of [ok({ "x-venice-is-content-violation": "true" }), Response.json({}),
-			new Response("garbage", { headers: { "content-type": "image/webp" } })]) {
+		for (const response of [
+			ok({ "x-venice-is-content-violation": "true", "x-inference-request-id": "req-err" }),
+			Response.json({}, { headers: { "x-request-id": "req-err" } }),
+			new Response("garbage", { headers: { "content-type": "image/webp", "x-inference-request-id": "req-err" } }),
+		]) {
 			const result = await api.generateImages(model, context, { ...auth, fetch: async () => response });
 			assert.equal(result.stopReason, "error");
+			assert.equal(result.responseId, "req-err");
 			assert.deepEqual(result.output, []);
 			assert.equal(result.usage, undefined);
 		}
+		const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xd9]);
+		const okJpeg = await api.generateImages(model, context, {
+			...auth, fetch: async () => new Response(jpeg, { headers: { "content-type": "image/jpeg" } }),
+		});
+		assert.equal(okJpeg.stopReason, "stop", okJpeg.errorMessage ?? "expected jpeg");
+		assert.deepEqual(okJpeg.output, [{ type: "image", mimeType: "image/jpeg", data: jpeg.toString("base64") }]);
+	});
+
+	it("ignores empty response headers and sanitizes replacement and 422 metadata", async () => {
+		const api = veniceImages(new Keyring());
+		const fallback = await api.generateImages(model, context, {
+			...auth,
+			fetch: async () => ok({ "x-inference-request-id": " ", "x-request-id": "req-fb", "x-venice-model-id": "" }),
+		});
+		assert.equal(fallback.stopReason, "stop");
+		assert.equal(fallback.responseId, "req-fb");
+		assert.equal(fallback.usage?.cost.total, 0.01);
+		assert.equal(fallback.output.length, 1);
+
+		const dirty422 = await api.generateImages(model, context, {
+			...auth,
+			fetch: async () => Response.json({
+				error: "Rejected", suggested_prompt: "a\n\tkite\u0007", recommended_model: " ", inference_request_id: "",
+			}, { status: 422, headers: { "x-request-id": "req-hdr" } }),
+		});
+		assert.equal(dirty422.responseId, "req-hdr");
+		assert.match(dirty422.errorMessage!, /suggested_prompt: a kite/);
+		assert.doesNotMatch(dirty422.errorMessage!, /recommended_model|inference_request_id|\n|\u0007/);
 	});
 
 	it("counts a billed rejection even on error without retrying or changing models", async (t) => {

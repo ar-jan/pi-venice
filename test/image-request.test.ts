@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { toPiImageModel } from "../extensions/venice/catalog.ts";
-import { EDIT_API, GENERATE_API, type VeniceImageSpec } from "../extensions/venice/image-model.ts";
-import { buildImageRequest, imageUsage } from "../extensions/venice/image-request.ts";
+import {
+	buildImageRequest,
+	EDIT_API,
+	GENERATE_API,
+	imageUsage,
+	type VeniceImageSpec,
+} from "../extensions/venice/images.ts";
 
 const prompt = { type: "text" as const, text: "a fox" };
 const text = { input: [prompt] };
@@ -59,6 +64,14 @@ describe("Venice image models", () => {
 		assert.equal(cost?.totalFromProvider, undefined);
 		assert.equal(imageUsage(editor, "4K", 1)?.cost.total, 0.85);
 		assert.equal(imageUsage(model("image"), undefined, 0), undefined);
+	});
+	it("omits empty default constraint strings", () => {
+		const generator = model("image", {
+			constraints: { defaultAspectRatio: "", defaultResolution: "", defaultQuality: "" },
+		});
+		assert.equal(generator.venice?.defaultAspectRatio, undefined);
+		assert.equal(generator.venice?.defaultResolution, undefined);
+		assert.equal(generator.venice?.defaultQuality, undefined);
 	});
 });
 
@@ -120,10 +133,15 @@ describe("Venice image request", () => {
 	});
 
 	it("checks prompts, image counts and edit area before upload", () => {
-		const editor = model("inpaint", { constraints: { promptCharacterLimit: 5 } });
-		assert.throws(() => buildImageRequest(editor, text), /input image/);
+		const editor = model("inpaint", { constraints: { promptCharacterLimit: 5, aspectRatios: ["1:1"] } });
+		const generator = model("image", { constraints: { aspectRatios: ["1:1"] } });
+		assert.throws(() => buildImageRequest(editor, text, { aspectRatio: "auto" }), /input image/);
+		assert.throws(() => buildImageRequest(generator, single, { aspectRatio: "auto" }), /text only/);
 		assert.throws(() => buildImageRequest(editor, { input: [png()] }), /prompt/);
 		assert.throws(() => buildImageRequest(editor, { input: [...single.input, prompt] }), /5 prompt characters/);
+		assert.throws(() => buildImageRequest(editor, {
+			input: [png(), { type: "image", mimeType: "image/png", data: undefined as unknown as string }, prompt],
+		}), /base64/);
 		for (const image of [png(127), png(8192, 8192)]) {
 			assert.throws(() => buildImageRequest(editor, { input: [image, prompt] }), /pixels/);
 		}

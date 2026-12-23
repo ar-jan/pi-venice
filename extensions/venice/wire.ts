@@ -45,7 +45,7 @@ function collectDetailedErrors(details: Record<string, unknown>, prefix = ""): s
 	return parts;
 }
 
-function singleLine(value: unknown): string {
+export function singleLine(value: unknown): string {
 	return typeof value === "string" ? cleanText(value).replace(/\s+/g, " ").trim() : "";
 }
 

@@ -44,8 +44,7 @@ import { getClassifierApiProvider, openAICompletionsApi } from "@earendil-works/
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
 import { fetchVeniceModels } from "./catalog.ts";
-import { EDIT_API, GENERATE_API } from "./image-model.ts";
-import { veniceImages } from "./images.ts";
+import { EDIT_API, GENERATE_API, veniceImages, type VeniceImageModel } from "./images.ts";
 import {
 	candidateKeys,
 	describeKeys,
@@ -85,7 +84,7 @@ export function createVeniceProvider(options: VeniceProviderOptions = {}): Provi
 	const systemOne = "systemOne" in options ? options.systemOne : getClassifierApiProvider("typesafe-system-one");
 
 	const images = veniceImages(keyring, (id) =>
-		base.getAllModels?.().filter((model) => isModelType(model, "image")).find((model) => model.id === id),
+		base.getAllModels?.().find((model): model is VeniceImageModel => isModelType(model, "image") && model.id === id),
 	);
 	const base: Provider = createProvider({
 		id: PROVIDER_ID,

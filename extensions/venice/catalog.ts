@@ -9,7 +9,7 @@ import {
 	type SystemOneCompat,
 } from "@earendil-works/pi-ai";
 import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
-import { EDIT_API, GENERATE_API, imageFields, type VeniceImageModel, type VeniceImageSpec } from "./image-model.ts";
+import { EDIT_API, GENERATE_API, imageFields, type VeniceImageModel, type VeniceImageSpec } from "./images.ts";
 import { noteCatalogFallback } from "./refresh.ts";
 import { VENICE_MAX_IMAGES_PER_REQUEST } from "./request.ts";
 import { thinkingConfig } from "./thinking.ts";
