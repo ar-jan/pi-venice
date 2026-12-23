@@ -34,8 +34,8 @@ function shape(model: VeniceImageModel, count: number, { aspectRatio, size }: Im
 	const info = model.venice;
 	const fields: { resolution?: string; aspect_ratio?: string; width?: number; height?: number } = {};
 	if (size !== undefined) {
-		if (info && !info.resolutions?.includes(size)) {
-			throw new Error(`${model.id} does not support size ${size}; ${info.resolutions?.join(", ") ?? "omit size"}`);
+		if (info?.resolutions && !info.resolutions.includes(size)) {
+			throw new Error(`${model.id} does not support size ${size}; ${info.resolutions.join(", ") || "omit size"}`);
 		}
 		fields.resolution = size;
 	}
@@ -48,8 +48,10 @@ function shape(model: VeniceImageModel, count: number, { aspectRatio, size }: Im
 	if (info?.aspectRatios && !info.aspectRatios.includes(aspectRatio)) {
 		throw new Error(`${model.id} supports aspectRatio ${info.aspectRatios.join(", ")}, not ${aspectRatio}`);
 	}
-	if (!/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/.test(aspectRatio) ||
-		!aspectRatio.split(":").every((n) => Number.isFinite(Number(n)) && Number(n) > 0)) {
+	if (
+		!/^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/.test(aspectRatio) ||
+		!aspectRatio.split(":").map(Number).every((n) => Number.isFinite(n) && n > 0)
+	) {
 		throw new Error(`Invalid aspectRatio ${aspectRatio}`);
 	}
 	// A models.json entry without catalog metadata is not necessarily a pixel-sized generator.
@@ -78,6 +80,10 @@ export function buildImageRequest(model: VeniceImageModel, context: ImagesContex
 	const edit = { prompt, output_format: "webp", ...shapeFields };
 	if (inputs.length === 1) {
 		return { path: "image/edit", body: { model: model.id, image: inputImage(inputs[0]), ...edit } };
+	}
+	// Don't build a potentially huge body from many inputs only to reject it after JSON encoding.
+	if (inputs.reduce((bytes, image) => bytes + image.data.length, 0) >= MULTI_EDIT_MAX_BYTES) {
+		throw new Error("Multi-edit requests must be under 32 MiB, including base64 data");
 	}
 	return { path: "image/multi-edit", body: { modelId: model.id, images: inputs.map(inputImage), ...edit } };
 }

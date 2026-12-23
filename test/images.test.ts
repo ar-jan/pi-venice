@@ -59,6 +59,21 @@ describe("Venice image adapter", () => {
 		assert.equal(result.usage?.cost.total, 0.01);
 	});
 
+	it("prices the resolution actually sent by a request hook and omits unsupported price estimates", async () => {
+		const generator = toPiImageModel({
+			id: "tiered", type: "image", model_spec: {
+				constraints: { resolutions: ["1K", "2K"], defaultResolution: "1K" },
+				pricing: { resolutions: { "1K": { usd: 0.01 }, "2K": { usd: 0.02 } } },
+			},
+		})!;
+		const api = veniceImages(new Keyring());
+		const run = (extra: object) => api.generateImages(generator, context, {
+			...auth, fetch: async () => ok(), onPayload: (body) => ({ ...body as object, ...extra }),
+		});
+		assert.equal((await run({ resolution: "2K" })).usage?.cost.total, 0.02);
+		assert.equal((await run({ quality: "low" })).usage, undefined);
+	});
+
 	it("never rotates external or suppressed auth, or retries transport and server errors", async (t) => {
 		for (const authorization of ["Basic gateway", null]) {
 			const fetch = t.mock.fn(async (_url: unknown, init?: RequestInit) => {
@@ -148,7 +163,7 @@ describe("Venice image adapter", () => {
 		const result = await veniceImages(new Keyring()).generateImages(editor, { input: [image, prompt, image] }, {
 			...auth, fetch, onPayload: () => ({ images: ["A".repeat(32 * 1024 * 1024)] }),
 		});
-		assert.match(result.errorMessage!, /byte limit/);
+		assert.match(result.errorMessage!, /32 MiB/);
 		assert.equal(fetch.mock.callCount(), 0);
 	});
 });

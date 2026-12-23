@@ -15,7 +15,7 @@ import { buildImageRequest, imageUsage, MULTI_EDIT_MAX_BYTES } from "./image-req
 import { type Keyring, runWithKeyRotation } from "./keyring.ts";
 import { isPlainObject } from "./wire.ts";
 
-type Lookup = (id: string) => ImageModel<ImageApi> | undefined;
+type Lookup = (id: string) => VeniceImageModel | undefined;
 
 function requestHeaders(model: VeniceImageModel, options: ImagesOptions): Headers {
 	const headers = new Headers({ ...getIdentityHeaders(model, options.identity), "content-type": "application/json" });
@@ -55,8 +55,7 @@ async function readImage(
 	result: AssistantImages,
 	model: VeniceImageModel,
 	lookup: Lookup,
-	size: string | undefined,
-	count: number,
+	payload: unknown,
 ): Promise<AssistantImages> {
 	const headers = response.headers;
 	const id = headers.get("x-inference-request-id") ?? headers.get("x-request-id");
@@ -66,7 +65,18 @@ async function readImage(
 	const remapped = headers.get("x-venice-deprecated") === "true" && !headers.has("sunset") && !headers.has("deprecation");
 	const served = headers.get("x-venice-model-id") ?? (remapped ? replacement : null) ?? model.id;
 	const priced = served === model.id ? model : lookup(served);
-	const usage = priced && imageUsage(priced, size, count);
+	// A provider hook can replace the payload. Use the options actually sent; don't invent
+	// a price for a different model, quality or paid add-ons outside this adapter's contract.
+	let usage: AssistantImages["usage"];
+	if (
+		priced && isPlainObject(payload) && (payload.model ?? payload.modelId) === model.id &&
+		!payload.enhance_prompt && !payload.enable_web_search && !payload.style_references &&
+		(!payload.quality || payload.quality === priced.venice?.defaultQuality)
+	) {
+		const count = Array.isArray(payload.images) ? payload.images.length : payload.image ? 1 : 0;
+		const size = typeof payload.resolution === "string" ? payload.resolution : undefined;
+		usage = imageUsage(priced, size, count);
+	}
 	if (!response.ok) {
 		result.stopReason = "error";
 		const raw = await response.text();
@@ -75,12 +85,10 @@ async function readImage(
 		return result;
 	}
 	if (headers.get("x-venice-is-content-violation") === "true") {
-		await response.body?.cancel();
 		throw new Error("Image blocked by content policy");
 	}
 	const mimeType = headers.get("content-type")?.split(";")[0].trim().toLowerCase();
 	if (mimeType !== "image/webp" && mimeType !== "image/png" && mimeType !== "image/jpeg") {
-		await response.body?.cancel();
 		throw new Error(`Expected binary image data, got ${mimeType || "no content type"}`);
 	}
 	const data = Buffer.from(await response.arrayBuffer()).toString("base64");
@@ -108,23 +116,34 @@ export function veniceImages(keyring: Keyring, lookup: Lookup = () => undefined)
 				const { path, body } = buildImageRequest(model, context, options);
 				const payload = (await options.onPayload?.(body, model)) ?? body;
 				const serialized = JSON.stringify(payload);
-				const limit = path === "image/multi-edit" ? MULTI_EDIT_MAX_BYTES : Infinity;
-				if (Buffer.byteLength(serialized) > Math.min(limit, model.inputLimits?.maxRequestBytes ?? Infinity)) {
-					throw new Error(`${path} exceeds the request byte limit`);
+				const bytes = Buffer.byteLength(serialized);
+				if (path === "image/multi-edit" && bytes >= MULTI_EDIT_MAX_BYTES) {
+					throw new Error("Multi-edit requests must be under 32 MiB, including base64 data");
+				}
+				if (model.inputLimits?.maxRequestBytes && bytes > model.inputLimits.maxRequestBytes) {
+					throw new Error(`${path} exceeds the configured request byte limit`);
 				}
 				const timeout = AbortSignal.timeout(options.timeoutMs ?? 300_000);
 				const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 				const headers = mergeHeaders(model.headers, options.headers);
 				const url = `${model.baseUrl.replace(/\/+$/, "")}/${path}`;
-				const count = context.input.filter((block) => block.type === "image").length;
 				return await runWithKeyRotation<ImageModel<ImageApi>, ImagesOptions, AssistantImages>(
 					keyring, { ...options, signal, headers }, async (attempt) => {
 						signal.throwIfAborted();
 						const response = await (attempt.fetch ?? globalThis.fetch)(url, {
-							method: "POST", headers: requestHeaders(model, attempt), body: serialized, signal,
+							method: "POST",
+							headers: requestHeaders(model, attempt),
+							body: serialized,
+							signal,
+							redirect: "error",
 						});
-						await attempt.onResponse?.({ status: response.status, headers: Object.fromEntries(response.headers) }, model);
-						return readImage(response, { ...result }, model, lookup, options.size, count);
+						try {
+							await attempt.onResponse?.({ status: response.status, headers: Object.fromEntries(response.headers) }, model);
+							signal.throwIfAborted();
+							return await readImage(response, { ...result }, model, lookup, payload);
+						} finally {
+							if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+						}
 					},
 				);
 			} catch (error) {

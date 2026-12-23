@@ -92,7 +92,8 @@ export function imageFields(spec: VeniceImageSpec, edit: boolean) {
 	const venice: ImageInfo = { operation: edit ? "edit" : "generate", pricing };
 	if (ratios) venice.aspectRatios = ratios;
 	else if (!edit && positiveInteger(c.widthHeightDivisor)) venice.widthHeightDivisor = c.widthHeightDivisor;
-	if (resolutions) venice.resolutions = resolutions;
+	// An empty list means the model sizes by pixels or ratio alone. Omit it for unknown constraints.
+	if (resolutions || ratios || venice.widthHeightDivisor) venice.resolutions = resolutions ?? [];
 	if (typeof c.defaultAspectRatio === "string") venice.defaultAspectRatio = c.defaultAspectRatio;
 	if (typeof c.defaultResolution === "string") venice.defaultResolution = c.defaultResolution;
 	if (typeof c.defaultQuality === "string") venice.defaultQuality = c.defaultQuality;

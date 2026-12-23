@@ -444,7 +444,7 @@ function bearerToken(value: string | null): string | undefined {
  * of the resolved key. Switching `apiKey` would resend that same credential.
  */
 export function authorizedOutsideKey(options: KeyedOptions | undefined): boolean {
-	return authorizationHeaders(options?.headers).some(([, value]) => value === null || bearerToken(value) !== options?.apiKey);
+	return authorizationHeaders(options?.headers).some(([, value]) => !options?.apiKey || bearerToken(value) !== options.apiKey);
 }
 
 /** Options that authenticate with `apiKey`, including a header Pi's `authHeader` built from the resolved key. */

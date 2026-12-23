@@ -80,6 +80,13 @@ describe("Venice image request", () => {
 		assert.throws(() => buildImageRequest(generator, single), /text only/);
 	});
 
+	it("does not infer unsupported sizes from missing constraints", () => {
+		const unknown = model("image");
+		const fixed = model("image", { constraints: { aspectRatios: ["1:1"] } });
+		assert.equal(buildImageRequest(unknown, text, { size: "2K" }).body.resolution, "2K");
+		assert.throws(() => buildImageRequest(fixed, text, { size: "2K" }), /omit size/);
+	});
+
 	it("snaps pixel-sized models to the model's grid, not a resolution tier", () => {
 		const generator = model("image", { constraints: { widthHeightDivisor: 16 } });
 		for (const [aspectRatio, width, height] of [["1:1", 1024, 1024], ["16:9", 1280, 720], ["2:3", 848, 1280]] as const) {
