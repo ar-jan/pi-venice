@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
+import { fauxAssistantMessage, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createVeniceProvider } from "../extensions/venice/index.ts";
 import { toPiImageModel } from "../extensions/venice/catalog.ts";
 import { veniceImages } from "../extensions/venice/images.ts";
 import { Keyring } from "../extensions/venice/keyring.ts";
 import { isolateKeyEnvironment } from "./helpers/keys.ts";
+import { makeSession } from "./helpers/session.ts";
 
 isolateKeyEnvironment();
 
@@ -143,5 +150,114 @@ describe("Venice image adapter", () => {
 		});
 		assert.match(result.errorMessage!, /byte limit/);
 		assert.equal(fetch.mock.callCount(), 0);
+	});
+});
+
+function catalog(url: URL) {
+	const type = url.searchParams.get("type");
+	const model_spec = {
+		capabilities: { supportsFunctionCalling: true },
+		constraints: { maxInputImages: 5, aspectRatios: ["1:1", "16:9"] },
+		pricing: { generation: { usd: 0.01 }, inpaint: { usd: 0.02 } },
+	};
+	return Response.json({ data: [{ id: `test-${type}`, type, model_spec }] });
+}
+
+describe("Venice image integration", () => {
+	it("restores image metadata offline, respects models.json overrides, and handles new models without metadata", async (t) => {
+		const dir = await mkdtemp(join(tmpdir(), "pi-venice-images-"));
+		t.after(() => rm(dir, { recursive: true, force: true }));
+		const modelsPath = join(dir, "models.json");
+		const modelsStorePath = join(dir, "models-store.json");
+		const baseUrl = "https://gateway.example/v1/";
+		const venice = {
+			baseUrl, headers: { "X-Gateway": "gw" },
+			models: [{ type: "image", id: "custom", api: "venice-image-generate" }],
+			imageModelOverrides: {
+				"test-image": { name: "Renamed", headers: { "X-Model": "override" } },
+				"test-inpaint": { inputLimits: { images: { maxPerRequest: 1 } } },
+			},
+		};
+		await writeFile(modelsPath, JSON.stringify({ providers: { venice } }));
+		const credentials = new InMemoryCredentialStore();
+		await credentials.modify("venice", async () => ({ type: "api_key", key: "test-key" }));
+		async function load(allowNetwork: boolean) {
+			const runtime = await ModelRuntime.create({ credentials, modelsPath, modelsStorePath });
+			const registry = new ModelRegistry(runtime);
+			registry.registerProvider(createVeniceProvider({ getRegistry: () => registry }));
+			const result = await registry.refresh({ providers: ["venice"], allowNetwork, force: true });
+			assert.equal(result.errors.size, 0);
+			return registry;
+		}
+		const calls: { url: string; headers: Headers; body?: Record<string, unknown> }[] = [];
+		t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input);
+			calls.push({ url, headers: new Headers(init?.headers), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+			return init?.method === "POST" ? ok() : catalog(new URL(url));
+		});
+		const online = await load(true);
+		assert.equal(online.getModelsOfType("image", "venice").length, 3);
+		assert.equal(online.getModelsOfType("chat", "venice").length, 1);
+		const registry = await load(false);
+		assert.equal(calls.length, 4);
+		const generator = registry.findOfType("image", "venice", "test-image")!;
+		assert.equal(generator.name, "Renamed");
+		const edit = registry.findOfType("image", "venice", "test-inpaint")!;
+		const invalid = await registry.generateImages(edit, { input: [prompt, image, image] });
+		assert.match(invalid.errorMessage!, /at most 1/);
+		assert.equal(calls.length, 4);
+		assert.equal((await registry.generateImages(generator, context)).usage?.cost.total, 0.01);
+		assert.equal(calls[4].headers.get("x-model"), "override");
+		const custom = registry.findOfType("image", "venice", "custom")!;
+		const result = await registry.generateImages(custom, context, { size: "2K", aspectRatio: "3:2" });
+		assert.equal(result.stopReason, "stop", result.errorMessage ?? "expected custom image");
+		assert.equal(result.usage, undefined);
+		assert.deepEqual(calls[5].body, {
+			model: "custom", prompt: "a red kite", resolution: "2K", aspect_ratio: "3:2", format: "webp", return_binary: true,
+		});
+		for (const call of calls) {
+			assert.ok(call.url.startsWith(baseUrl));
+			assert.equal(call.headers.get("x-gateway"), "gw");
+			assert.equal(call.headers.get("authorization"), "Bearer test-key");
+		}
+	});
+
+	it("discovers, generates and edits in Pi codemode, adding both successes and billed errors to the session cost", async (t) => {
+		const calls: string[] = [];
+		t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(String(input));
+			if (url.pathname.endsWith("/models")) return catalog(url);
+			calls.push(url.pathname);
+			const body = JSON.parse(String(init?.body));
+			if (body.images) return Response.json({ error: "rejected", credits_refunded: false }, { status: 422 });
+			return ok();
+		});
+		const { session, faux } = await makeSession(t, ["+codemode"]);
+		await session.modelRuntime.setRuntimeApiKey("venice", "test-key");
+		const refreshed = await session.modelRuntime.refresh({ providers: ["venice"], allowNetwork: true, force: true });
+		assert.equal(refreshed.errors.size, 0);
+		const call = fauxToolCall("codemode", { code: `
+			const list = await models.getAvailableOfType("image", "venice");
+			const painter = list.find(m => m.venice.operation === "generate");
+			const editor = list.find(m => m.venice.operation === "edit");
+			const prompt = { type: "text", text: "a red kite" };
+			const first = await models.generateImages(painter, { input: [prompt] }, { aspectRatio: painter.venice.aspectRatios[0] });
+			const second = await models.generateImages(editor, { input: [prompt, first.output[0]] });
+			image(second.output[0]);
+			const last = await models.generateImages(editor, { input: [prompt, first.output[0], second.output[0]] });
+			return last.errorMessage;
+		` });
+		faux.setResponses([fauxAssistantMessage(call, { stopReason: "toolUse" }), fauxAssistantMessage("done")]);
+		await session.prompt("Run the script");
+		const result = session.messages.find((m) => m.role === "toolResult" && m.toolCallId === call.id);
+		assert.ok(result?.role === "toolResult");
+		const output = result.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
+		const saved = /Image saved to (.+?\.webp) /.exec(output)?.[1];
+		if (saved) t.after(() => rm(saved, { force: true }));
+		assert.equal(result.isError, false, output);
+		assert.ok(result.content.some((block) => block.type === "image"));
+		assert.match(output, /422.*charged/);
+		assert.deepEqual(calls, ["/api/v1/image/generate", "/api/v1/image/edit", "/api/v1/image/multi-edit"]);
+		assert.equal(session.getSessionStats().cost, 0.05);
 	});
 });

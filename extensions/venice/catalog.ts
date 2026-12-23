@@ -1,6 +1,8 @@
 /** Discover Venice chat, decision and image models and map their catalog entries to Pi models. */
 import {
+	type AnyModel,
 	type ClassifierModel,
+	type ProviderHeaders,
 	isModelType,
 	type Model,
 	type RefreshModelsContext,
@@ -8,16 +10,13 @@ import {
 } from "@earendil-works/pi-ai";
 import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
 import { EDIT_API, GENERATE_API, imageFields, type VeniceImageModel, type VeniceImageSpec } from "./image-model.ts";
-import { noteDecisionFallback } from "./refresh.ts";
+import { noteCatalogFallback } from "./refresh.ts";
 import { VENICE_MAX_IMAGES_PER_REQUEST } from "./request.ts";
 import { thinkingConfig } from "./thinking.ts";
 
 const MODELS_TIMEOUT_MS = 15_000;
-/**
- * Shorter timeout for the optional beta decision catalog so a stalled `/models?type=decision`
- * request falls back to cached classifiers well before Pi's 15-second interactive refresh deadline.
- */
-export const DECISION_MODELS_TIMEOUT_MS = 5_000;
+/** Leave room for publication before Pi's interactive 15-second deadline. */
+export const OPTIONAL_MODELS_TIMEOUT_MS = 5_000;
 
 // =============================================================================
 // Venice catalog
@@ -313,7 +312,7 @@ export function toPiImageModel(model: VeniceModel): VeniceImageModel | undefined
 
 async function fetchModelList(
 	url: string,
-	headers: Record<string, string>,
+	headers: Headers,
 	signal: AbortSignal,
 	timeoutMs: number,
 ): Promise<VeniceModel[]> {
@@ -336,20 +335,27 @@ async function fetchModelList(
 	}
 }
 
-function cachedClassifiers(stored: RefreshModelsContext["stored"]): ClassifierModel<"typesafe-system-one">[] {
-	return (stored?.models ?? []).filter(
-		(model): model is ClassifierModel<"typesafe-system-one"> =>
-			model.provider === PROVIDER_ID && isModelType(model, "classifier"),
-	);
+type OptionalCatalog = "decision" | "image" | "inpaint";
+
+function belongsTo(model: AnyModel, type: OptionalCatalog): boolean {
+	if (model.provider !== PROVIDER_ID) return false;
+	if (type === "decision") return isModelType(model, "classifier");
+	return isModelType(model, "image") && model.api === (type === "image" ? GENERATE_API : EDIT_API);
 }
 
 export async function fetchVeniceModels(
 	{ baseUrl = BASE_URL, credential, signal, stored }: RefreshModelsContext,
 	includeDecisions: boolean,
-	decisionTimeoutMs = DECISION_MODELS_TIMEOUT_MS,
-): Promise<(Model<"openai-completions"> | ClassifierModel<"typesafe-system-one">)[]> {
-	const headers: Record<string, string> = { accept: "application/json" };
-	if (credential?.type === "api_key" && credential.key) headers.authorization = `Bearer ${credential.key}`;
+	decisionTimeoutMs = OPTIONAL_MODELS_TIMEOUT_MS,
+	customHeaders?: ProviderHeaders,
+): Promise<AnyModel[]> {
+	signal.throwIfAborted();
+	const headers = new Headers({ accept: "application/json" });
+	if (credential?.type === "api_key" && credential.key) headers.set("authorization", `Bearer ${credential.key}`);
+	for (const [name, value] of Object.entries(customHeaders ?? {})) {
+		if (value === null) headers.delete(name);
+		else headers.set(name, value);
+	}
 	const root = baseUrl.replace(/\/+$/, "");
 
 	const textPromise = fetchModelList(`${root}/models?type=text`, headers, signal, MODELS_TIMEOUT_MS).then((entries) => {
@@ -361,36 +367,38 @@ export async function fetchVeniceModels(
 		}
 		return models.sort(compareModels);
 	});
-	if (!includeDecisions) return textPromise;
 
-	// Decision models are beta: a failing or stalled decision-list request must not fail the text
-	// catalog refresh or hold it past Pi's 15-second interactive deadline. Because `createProvider`
-	// replaces the whole persisted catalog with `fetchModels`'s return value, keep previously
-	// cached classifiers on non-abort failures rather than wiping them out of `models-store.json`.
-	const decisionAbort = new AbortController();
-	const decisionPromise = fetchModelList(
-		`${root}/models?type=decision`,
-		headers,
-		AbortSignal.any([signal, decisionAbort.signal]),
-		decisionTimeoutMs,
-	)
-		.then((entries) =>
-			entries
-				.map(toPiClassifierModel)
-				.filter((model): model is ClassifierModel<"typesafe-system-one"> => model !== undefined)
-				.sort(compareModels),
-		)
-		.catch((error) => {
-			if (signal.aborted) throw error;
-			const cached = cachedClassifiers(stored);
-			noteDecisionFallback(cached.length > 0);
+	// Pi replaces the whole store on publication. Each optional list must preserve only its own
+	// entries on failure, without holding up chat refresh or hiding caller cancellation.
+	const stop = new AbortController();
+	const optionalSignal = AbortSignal.any([signal, stop.signal]);
+	async function optional(type: OptionalCatalog): Promise<AnyModel[]> {
+		const timeout = type === "decision" ? decisionTimeoutMs : OPTIONAL_MODELS_TIMEOUT_MS;
+		try {
+			const entries = await fetchModelList(`${root}/models?type=${type}`, headers, optionalSignal, timeout);
+			const models = entries.map((entry) => {
+				if (type === "decision") return toPiClassifierModel(entry);
+				return entry?.type === type ? toPiImageModel(entry) : undefined;
+			}).filter((model) => model !== undefined);
+			if (!models.length) throw new Error(`No usable ${type} models`);
+			return models.sort(compareModels);
+		} catch (error) {
+			if (optionalSignal.aborted) throw error;
+			const cached = stored?.models.filter((model) => belongsTo(model, type)) ?? [];
+			noteCatalogFallback(type, cached.length > 0);
 			return cached;
-		});
+		}
+	}
 
 	try {
-		const [chatModels, decisionModels] = await Promise.all([textPromise, decisionPromise]);
-		return [...chatModels, ...decisionModels];
+		const lists = await Promise.all([
+			textPromise,
+			includeDecisions ? optional("decision") : [],
+			optional("image"),
+			optional("inpaint"),
+		]);
+		return lists.flat();
 	} finally {
-		decisionAbort.abort();
+		stop.abort();
 	}
 }

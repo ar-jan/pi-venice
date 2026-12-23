@@ -10,6 +10,8 @@
  *   Pi `classifier` models using Pi's built-in TypeSafe System One client (`POST /systemone`),
  *   available through codemode `models.classify` and `ctx.modelRegistry.classify`. They do not appear
  *   in `/model`, and Venice accepts PNG/JPEG images only (no WebP) for them.
+ * - Generation and edit models are available through models.generateImages() and
+ *   ctx.modelRegistry.generateImages(). See images.ts for Venice's native binary endpoints.
  * - Every model name is marked "(private)" or "(anonymized)" after Venice's privacy tier, plus
  *   "TEE" for models that run in an attested enclave and "deprecated YYYY-MM-DD" when scheduled for
  *   removal.
@@ -43,6 +45,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
 import { fetchVeniceModels } from "./catalog.ts";
 import { borrowedSystemOne } from "./classify.ts";
+import { EDIT_API, GENERATE_API } from "./image-model.ts";
+import { veniceImages } from "./images.ts";
 import {
 	candidateKeys,
 	describeKeys,
@@ -59,7 +63,7 @@ import { withVeniceRequestDefaults } from "./request.ts";
 import { createVeniceScrapeTool } from "./scrape.ts";
 import { createVeniceSearchTool } from "./search.ts";
 
-export { DECISION_MODELS_TIMEOUT_MS, toPiClassifierModel, toPiModel } from "./catalog.ts";
+export { OPTIONAL_MODELS_TIMEOUT_MS, toPiClassifierModel, toPiImageModel, toPiModel } from "./catalog.ts";
 
 /**
  * The request pipeline the provider registers: pi's OpenAI-completions adapter with the Venice
@@ -74,7 +78,7 @@ export interface VeniceProviderOptions {
 	getRegistry?: () => ExtensionContext["modelRegistry"] | undefined;
 	/** Injected System One classifier; defaults to `borrowedSystemOne()`. */
 	systemOne?: ProviderClassifier | undefined;
-	/** Timeout for the optional decision catalog request; defaults to `DECISION_MODELS_TIMEOUT_MS`. */
+	/** Timeout for the optional decision catalog request; defaults to `OPTIONAL_MODELS_TIMEOUT_MS`. */
 	decisionTimeoutMs?: number;
 }
 
@@ -83,13 +87,21 @@ export function createVeniceProvider(options: VeniceProviderOptions = {}): Provi
 	const getRegistry = options.getRegistry ?? (() => undefined);
 	const systemOne = "systemOne" in options ? options.systemOne : borrowedSystemOne();
 
-	const base = createProvider({
+	const images = veniceImages(keyring, (id) =>
+		base.getAllModels?.().filter((model) => isModelType(model, "image")).find((model) => model.id === id),
+	);
+	const base: Provider = createProvider({
 		id: PROVIDER_ID,
 		name: "Venice AI",
 		baseUrl: BASE_URL,
 		auth: { apiKey: veniceApiKeyAuth(getRegistry) },
 		models: [],
-		fetchModels: (context) => fetchVeniceModels(context, systemOne !== undefined, options.decisionTimeoutMs),
+		fetchModels: async (context) => {
+			// Pi's refresh context includes the credential and gateway URL but not custom headers.
+			const headers = (await getRegistry()?.getProviderAuth(PROVIDER_ID))?.auth.headers;
+			return fetchVeniceModels(context, systemOne !== undefined, options.decisionTimeoutMs, headers);
+		},
+		images: { [GENERATE_API]: images, [EDIT_API]: images },
 		// Name the API so Pi routes models.json chats through Venice even with an empty catalog.
 		api: { "openai-completions": veniceApi(keyring) },
 		...(systemOne
