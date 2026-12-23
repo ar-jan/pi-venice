@@ -80,6 +80,13 @@ describe("Venice image request", () => {
 		assert.throws(() => buildImageRequest(generator, single), /text only/);
 	});
 
+	it("only accepts auto for generators that advertise it", () => {
+		const generator = model("image", { constraints: { aspectRatios: ["auto", "1:1"], defaultAspectRatio: "auto" } });
+		const { body } = buildImageRequest(generator, text, { aspectRatio: "auto" });
+		assert.deepEqual(body, { model: "painter", prompt: "a fox", format: "webp", return_binary: true, aspect_ratio: "auto" });
+		assert.throws(() => buildImageRequest(model("image"), text, { aspectRatio: "auto" }), /Invalid aspectRatio/);
+	});
+
 	it("does not infer unsupported sizes from missing constraints", () => {
 		const unknown = model("image");
 		const fixed = model("image", { constraints: { aspectRatios: ["1:1"] } });

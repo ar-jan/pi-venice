@@ -40,7 +40,11 @@ function shape(model: VeniceImageModel, count: number, { aspectRatio, size }: Im
 		fields.resolution = size;
 	}
 	if (aspectRatio === undefined) return fields;
-	if (aspectRatio === "auto" && count > 0) return fields; // Omission infers the ratio from the first image.
+	if (aspectRatio === "auto") {
+		if (count > 0) return fields; // Infer the ratio from the first edit input.
+		// Some generators (flux-2-max) explicitly support auto, even without a reference image.
+		if (info?.aspectRatios?.includes("auto")) return { ...fields, aspect_ratio: "auto" };
+	}
 	if (count === 1 && info?.singleImageAspectRatio === false) {
 		throw new Error(`${model.id} does not support aspectRatio for a single image`);
 	}
