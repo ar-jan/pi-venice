@@ -346,7 +346,6 @@ function belongsTo(model: AnyModel, type: OptionalCatalog): boolean {
 export async function fetchVeniceModels(
 	{ baseUrl = BASE_URL, credential, signal, stored }: RefreshModelsContext,
 	includeDecisions: boolean,
-	decisionTimeoutMs = OPTIONAL_MODELS_TIMEOUT_MS,
 	customHeaders?: ProviderHeaders,
 ): Promise<AnyModel[]> {
 	signal.throwIfAborted();
@@ -373,9 +372,8 @@ export async function fetchVeniceModels(
 	const stop = new AbortController();
 	const optionalSignal = AbortSignal.any([signal, stop.signal]);
 	async function optional(type: OptionalCatalog): Promise<AnyModel[]> {
-		const timeout = type === "decision" ? decisionTimeoutMs : OPTIONAL_MODELS_TIMEOUT_MS;
 		try {
-			const entries = await fetchModelList(`${root}/models?type=${type}`, headers, optionalSignal, timeout);
+			const entries = await fetchModelList(`${root}/models?type=${type}`, headers, optionalSignal, OPTIONAL_MODELS_TIMEOUT_MS);
 			const models = entries.map((entry) => {
 				if (type === "decision") return toPiClassifierModel(entry);
 				return entry?.type === type ? toPiImageModel(entry) : undefined;

@@ -40,11 +40,10 @@ import {
 // node_modules, so the per-API modules ("@earendil-works/pi-ai/api/*") cannot be
 // resolved here and fail at load time. Keep the compat import until pi exposes a
 // stable entry point for API implementations.
-import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
+import { getClassifierApiProvider, openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
 import { fetchVeniceModels } from "./catalog.ts";
-import { borrowedSystemOne } from "./classify.ts";
 import { EDIT_API, GENERATE_API } from "./image-model.ts";
 import { veniceImages } from "./images.ts";
 import {
@@ -76,16 +75,14 @@ export function veniceApi(keyring: Keyring): ProviderStreams {
 export interface VeniceProviderOptions {
 	keyring?: Keyring;
 	getRegistry?: () => ExtensionContext["modelRegistry"] | undefined;
-	/** Injected System One classifier; defaults to `borrowedSystemOne()`. */
+	/** Defaults to Pi's System One client. Pass undefined explicitly to disable decision models. */
 	systemOne?: ProviderClassifier | undefined;
-	/** Timeout for the optional decision catalog request; defaults to `OPTIONAL_MODELS_TIMEOUT_MS`. */
-	decisionTimeoutMs?: number;
 }
 
 export function createVeniceProvider(options: VeniceProviderOptions = {}): Provider {
 	const keyring = options.keyring ?? new Keyring();
 	const getRegistry = options.getRegistry ?? (() => undefined);
-	const systemOne = "systemOne" in options ? options.systemOne : borrowedSystemOne();
+	const systemOne = "systemOne" in options ? options.systemOne : getClassifierApiProvider("typesafe-system-one");
 
 	const images = veniceImages(keyring, (id) =>
 		base.getAllModels?.().filter((model) => isModelType(model, "image")).find((model) => model.id === id),
@@ -99,7 +96,7 @@ export function createVeniceProvider(options: VeniceProviderOptions = {}): Provi
 		fetchModels: async (context) => {
 			// Pi's refresh context includes the credential and gateway URL but not custom headers.
 			const headers = (await getRegistry()?.getProviderAuth(PROVIDER_ID))?.auth.headers;
-			return fetchVeniceModels(context, systemOne !== undefined, options.decisionTimeoutMs, headers);
+			return fetchVeniceModels(context, systemOne !== undefined, headers);
 		},
 		images: { [GENERATE_API]: images, [EDIT_API]: images },
 		// Name the API so Pi routes models.json chats through Venice even with an empty catalog.

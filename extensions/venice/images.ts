@@ -9,11 +9,10 @@ import {
 	type ProviderImages,
 } from "@earendil-works/pi-ai";
 import { getImageDimensions } from "@earendil-works/pi-tui";
-import { cleanText, extractVeniceErrorDetail } from "./augment.ts";
 import type { VeniceImageModel } from "./image-model.ts";
 import { buildImageRequest, imageUsage, MULTI_EDIT_MAX_BYTES } from "./image-request.ts";
 import { type Keyring, runWithKeyRotation } from "./keyring.ts";
-import { isPlainObject } from "./wire.ts";
+import { cleanText, isPlainObject, parseVeniceError } from "./wire.ts";
 
 type Lookup = (id: string) => VeniceImageModel | undefined;
 
@@ -27,15 +26,10 @@ function requestHeaders(model: VeniceImageModel, options: ImagesOptions): Header
 	return headers;
 }
 
-function errorDetail(raw: string, result: AssistantImages, usage: AssistantImages["usage"]): string {
-	const details = [extractVeniceErrorDetail(raw)];
-	let error: unknown;
-	try {
-		error = JSON.parse(raw);
-	} catch {
-		return details[0];
-	}
-	if (!isPlainObject(error)) return details[0];
+async function imageErrorDetail(response: Response, result: AssistantImages, usage: AssistantImages["usage"]): Promise<string> {
+	const { detail, body: error } = parseVeniceError(await response.text());
+	if (response.status !== 422 || !error) return detail;
+	const details = [detail];
 	// Policy rejections after inference can still be billed. Non-policy 422s have no refund flag.
 	if (error.credits_refunded === false) {
 		details.push("charged");
@@ -79,8 +73,7 @@ async function readImage(
 	}
 	if (!response.ok) {
 		result.stopReason = "error";
-		const raw = await response.text();
-		const detail = response.status === 422 ? errorDetail(raw, result, usage) : extractVeniceErrorDetail(raw);
+		const detail = await imageErrorDetail(response, result, usage);
 		result.errorMessage = `Venice image: HTTP ${response.status}${detail ? `: ${detail}` : ""}`;
 		return result;
 	}
