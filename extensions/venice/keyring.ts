@@ -444,7 +444,7 @@ function bearerToken(value: string | null): string | undefined {
  * of the resolved key. Switching `apiKey` would resend that same credential.
  */
 export function authorizedOutsideKey(options: KeyedOptions | undefined): boolean {
-	return authorizationHeaders(options?.headers).some(([, value]) => bearerToken(value) !== options?.apiKey);
+	return authorizationHeaders(options?.headers).some(([, value]) => value === null || bearerToken(value) !== options?.apiKey);
 }
 
 /** Options that authenticate with `apiKey`, including a header Pi's `authHeader` built from the resolved key. */
@@ -473,6 +473,26 @@ export function withKeyRotation(api: ProviderStreams, keyring: Keyring = new Key
 	};
 }
 
+/** Classifiers and images return one result. Only an observed HTTP 402 can replay the request. */
+export async function runWithKeyRotation<TModel, T extends ProviderRequestOptions<TModel>, R extends { stopReason: string }>(
+	keyring: Keyring,
+	options: T,
+	send: (attempt: T) => Promise<R>,
+): Promise<R> {
+	if (authorizedOutsideKey(options)) return send(options);
+	const keys = candidateKeys(options.apiKey, options.env);
+	let key = keyring.select(keys);
+	if (!key) throw new Error("No Venice API key is configured");
+	const baseFetch = options.fetch ?? globalThis.fetch;
+	for (;;) {
+		const tracked = trackedAttemptOptions<TModel, T>(options, key, baseFetch);
+		const result = await send(tracked.options);
+		const next = nextKeyOnPaymentRequired(keyring, keys, key, tracked.lastStatus(), result.stopReason === "error", options.signal);
+		if (!next) return result;
+		key = next;
+	}
+}
+
 /** Wrap a classifier so an HTTP 402 on one key transparently retries the next key. */
 export function withClassifierKeyRotation(
 	classifier: ProviderClassifier,
@@ -480,39 +500,12 @@ export function withClassifierKeyRotation(
 ): ProviderClassifier {
 	return {
 		classify: async (model, context, options) => {
-			if (authorizedOutsideKey(options)) return classifier.classify(model, context, options);
-
-			const keys = candidateKeys(options?.apiKey, options?.env);
-			const first = keyring.select(keys);
-			if (!first) return classifierError(model, "No Venice API key is configured");
-
-			const baseFetch = options?.fetch ?? globalThis.fetch;
-			let key = first;
-			for (;;) {
-				const tracked = trackedAttemptOptions<ClassifierModel<ClassifierApi>, ClassifierOptions>(
-					options,
-					key,
-					baseFetch,
+			try {
+				return await runWithKeyRotation<ClassifierModel<ClassifierApi>, ClassifierOptions, ClassifierResult>(
+					keyring, options ?? {}, (attempt) => classifier.classify(model, context, attempt),
 				);
-				let result: ClassifierResult;
-				try {
-					result = await classifier.classify(model, context, tracked.options);
-				} catch (thrown) {
-					return classifierError(model, thrown instanceof Error ? thrown.message : String(thrown));
-				}
-
-				if (result.stopReason === "stop") return result;
-
-				const next = nextKeyOnPaymentRequired(
-					keyring,
-					keys,
-					key,
-					tracked.lastStatus(),
-					result.stopReason === "error",
-					options?.signal,
-				);
-				if (!next) return result;
-				key = next;
+			} catch (thrown) {
+				return classifierError(model, thrown instanceof Error ? thrown.message : String(thrown));
 			}
 		},
 	};

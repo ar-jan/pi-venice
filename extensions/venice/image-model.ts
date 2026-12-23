@@ -1,6 +1,6 @@
 /** Catalog fields used by Venice's native image endpoints. Pi's cost fields are per million
  * tokens, so keep per-image USD prices and the constraints needed to select them separately. */
-import type { ImageModel } from "@earendil-works/pi-ai";
+import type { ImageApi, ImageModel } from "@earendil-works/pi-ai";
 
 export const GENERATE_API = "venice-image-generate";
 export const EDIT_API = "venice-image-edit";
@@ -49,7 +49,7 @@ interface ImageInfo {
 	};
 }
 
-export interface VeniceImageModel extends ImageModel<typeof GENERATE_API | typeof EDIT_API> {
+export interface VeniceImageModel extends ImageModel<ImageApi> {
 	/** Absent for models declared in models.json rather than discovered. */
 	venice?: ImageInfo;
 }
