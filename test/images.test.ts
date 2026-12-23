@@ -15,6 +15,8 @@ import { makeSession } from "./helpers/session.ts";
 isolateKeyEnvironment();
 
 const webp = "UklGRngAAABXRUJQVlA4IGwAAADQBgCdASqAAIAAPpFIoUylpCMiIIgAsBIJaW7hdKD9nAAAT4QabbEXiCo57Yi8QVHPbEXiCo57Yi8QVHPbEPAA/v6O8///a0P/Vof+rQ/lu/+1NiqnlrW8MsbQqHCkc0UtpdSStFRIQAAAAAA=";
+const jpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCKALXj/9k=";
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==";
 const image = { type: "image" as const, data: webp, mimeType: "image/webp" };
 const prompt = { type: "text" as const, text: "a red kite" };
 const context = { input: [prompt] };
@@ -101,10 +103,19 @@ describe("Venice image adapter", () => {
 		assert.equal(blurred.stopReason, "stop");
 		assert.deepEqual(blurred.output[0], image);
 		assert.match(JSON.stringify(blurred.output[1]), /blurred/);
+		const jpegBytes = Buffer.from(jpeg, "base64");
+		const pngBytes = Buffer.from(png, "base64");
+		const webpBytes = Buffer.from(webp, "base64");
 		for (const response of [
 			ok({ "x-venice-is-content-violation": "true", "x-inference-request-id": "req-err" }),
 			Response.json({}, { headers: { "x-request-id": "req-err" } }),
 			new Response("garbage", { headers: { "content-type": "image/webp", "x-inference-request-id": "req-err" } }),
+			new Response(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), { headers: { "content-type": "image/jpeg", "x-inference-request-id": "req-err" } }),
+			new Response(Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xd9]), { headers: { "content-type": "image/jpeg", "x-inference-request-id": "req-err" } }),
+			new Response(jpegBytes.subarray(0, jpegBytes.length - 1), { headers: { "content-type": "image/jpeg", "x-inference-request-id": "req-err" } }),
+			new Response(jpegBytes.subarray(0, Math.floor(jpegBytes.length / 2)), { headers: { "content-type": "image/jpeg", "x-inference-request-id": "req-err" } }),
+			new Response(pngBytes.subarray(0, 33), { headers: { "content-type": "image/png", "x-inference-request-id": "req-err" } }),
+			new Response(webpBytes.subarray(0, webpBytes.length - 1), { headers: { "content-type": "image/webp", "x-inference-request-id": "req-err" } }),
 		]) {
 			const result = await api.generateImages(model, context, { ...auth, fetch: async () => response });
 			assert.equal(result.stopReason, "error");
@@ -112,12 +123,17 @@ describe("Venice image adapter", () => {
 			assert.deepEqual(result.output, []);
 			assert.equal(result.usage, undefined);
 		}
-		const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xd9]);
-		const okJpeg = await api.generateImages(model, context, {
-			...auth, fetch: async () => new Response(jpeg, { headers: { "content-type": "image/jpeg" } }),
-		});
-		assert.equal(okJpeg.stopReason, "stop", okJpeg.errorMessage ?? "expected jpeg");
-		assert.deepEqual(okJpeg.output, [{ type: "image", mimeType: "image/jpeg", data: jpeg.toString("base64") }]);
+		for (const [mimeType, data, bytes] of [
+			["image/jpeg", jpeg, jpegBytes],
+			["image/png", png, pngBytes],
+		] as const) {
+			const valid = await api.generateImages(model, context, {
+				...auth, fetch: async () => new Response(bytes, { headers: { "content-type": mimeType } }),
+			});
+			assert.equal(valid.stopReason, "stop", valid.errorMessage ?? `expected ${mimeType}`);
+			assert.deepEqual(valid.output, [{ type: "image", mimeType, data }]);
+			assert.equal(valid.usage?.cost.total, 0.01);
+		}
 	});
 
 	it("ignores empty response headers and sanitizes replacement and 422 metadata", async () => {

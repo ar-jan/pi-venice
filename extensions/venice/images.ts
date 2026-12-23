@@ -262,23 +262,141 @@ function header(headers: Headers, name: string): string | undefined {
 	return headers.get(name)?.trim() || undefined;
 }
 
-function isValidImage(bytes: Buffer, mimeType: "image/webp" | "image/png" | "image/jpeg"): boolean {
-	if (mimeType === "image/png") {
-		return (
-			bytes.length >= 24 &&
-			bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
-			bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a &&
-			bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0
-		);
-	}
-	if (mimeType === "image/jpeg") {
-		return bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-	}
-	if (bytes.length < 30 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WEBP") {
+function isValidPng(bytes: Buffer): boolean {
+	if (
+		bytes.length < 33 ||
+		bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47 ||
+		bytes[4] !== 0x0d || bytes[5] !== 0x0a || bytes[6] !== 0x1a || bytes[7] !== 0x0a ||
+		bytes.readUInt32BE(8) !== 13 || bytes.toString("ascii", 12, 16) !== "IHDR" ||
+		bytes.readUInt32BE(16) === 0 || bytes.readUInt32BE(20) === 0
+	) {
 		return false;
 	}
-	const chunk = bytes.toString("ascii", 12, 16);
-	return chunk === "VP8 " || chunk === "VP8L" || chunk === "VP8X";
+	let offset = 33;
+	let hasImageData = false;
+	while (offset + 12 <= bytes.length) {
+		const length = bytes.readUInt32BE(offset);
+		const next = offset + 12 + length;
+		if (length > 0x7fffffff || next > bytes.length) return false;
+		const type = bytes.toString("ascii", offset + 4, offset + 8);
+		if (type === "IDAT" && length > 0) hasImageData = true;
+		if (type === "IEND") return length === 0 && hasImageData;
+		offset = next;
+	}
+	return false;
+}
+
+function isValidJpeg(bytes: Buffer): boolean {
+	if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return false;
+	let offset = 2;
+	let hasFrame = false;
+	let hasScan = false;
+	while (offset < bytes.length) {
+		if (bytes[offset] !== 0xff) return false;
+		while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+		if (offset >= bytes.length) return false;
+		const marker = bytes[offset++];
+		if (marker === 0x00 || marker === 0xd8) return false;
+		if (marker === 0xd9) return hasFrame && hasScan;
+		if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+		if (offset + 2 > bytes.length) return false;
+		const length = bytes.readUInt16BE(offset);
+		if (length < 2 || offset + length > bytes.length) return false;
+		if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+			if (length < 8) return false;
+			const height = bytes.readUInt16BE(offset + 3);
+			const width = bytes.readUInt16BE(offset + 5);
+			const components = bytes[offset + 7];
+			if (width === 0 || height === 0 || components === 0 || length !== 8 + components * 3) return false;
+			hasFrame = true;
+		}
+		if (marker === 0xda) {
+			if (!hasFrame || length < 8) return false;
+			const components = bytes[offset + 2];
+			if (components === 0 || length !== 6 + components * 2) return false;
+			offset += length;
+			let hasData = false;
+			let ended = false;
+			while (offset < bytes.length) {
+				const ff = bytes.indexOf(0xff, offset);
+				if (ff === -1 || ff + 1 >= bytes.length) return false;
+				if (ff > offset) hasData = true;
+				if (bytes[ff + 1] === 0x00) {
+					hasData = true;
+					offset = ff + 2;
+					continue;
+				}
+				let nextOffset = ff + 1;
+				while (nextOffset < bytes.length && bytes[nextOffset] === 0xff) nextOffset++;
+				if (nextOffset >= bytes.length) return false;
+				const next = bytes[nextOffset];
+				if (next === 0x00) return false;
+				if (next >= 0xd0 && next <= 0xd7) {
+					offset = nextOffset + 1;
+					continue;
+				}
+				if (!hasData) return false;
+				hasScan = true;
+				offset = ff;
+				ended = true;
+				break;
+			}
+			if (!ended) return false;
+			continue;
+		}
+		offset += length;
+	}
+	return false;
+}
+
+function isValidWebp(bytes: Buffer): boolean {
+	if (bytes.length < 20 || bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WEBP") {
+		return false;
+	}
+	const riffSize = bytes.readUInt32LE(4);
+	const end = 8 + riffSize;
+	if (riffSize < 12 || end > bytes.length) return false;
+	const first = bytes.toString("ascii", 12, 16);
+	if (first !== "VP8 " && first !== "VP8L" && first !== "VP8X") return false;
+	let offset = 12;
+	let hasImageData = false;
+	while (offset < end) {
+		if (offset + 8 > end) return false;
+		const type = bytes.toString("ascii", offset, offset + 4);
+		const size = bytes.readUInt32LE(offset + 4);
+		const payloadStart = offset + 8;
+		const payloadEnd = payloadStart + size;
+		if (payloadEnd > end) return false;
+		if (type === "VP8 ") {
+			if (
+				size <= 10 ||
+				(bytes[payloadStart] & 1) !== 0 ||
+				bytes[payloadStart + 3] !== 0x9d ||
+				bytes[payloadStart + 4] !== 0x01 ||
+				bytes[payloadStart + 5] !== 0x2a
+			) return false;
+			const width = bytes.readUInt16LE(payloadStart + 6) & 0x3fff;
+			const height = bytes.readUInt16LE(payloadStart + 8) & 0x3fff;
+			if (width === 0 || height === 0) return false;
+			hasImageData = true;
+		} else if (type === "VP8L") {
+			if (size <= 5 || bytes[payloadStart] !== 0x2f) return false;
+			hasImageData = true;
+		} else if (type === "VP8X") {
+			if (size !== 10) return false;
+		} else if (type === "ANMF") {
+			if (size <= 16) return false;
+			hasImageData = true;
+		}
+		offset = payloadEnd + (size & 1);
+	}
+	return hasImageData;
+}
+
+function isValidImage(bytes: Buffer, mimeType: "image/webp" | "image/png" | "image/jpeg"): boolean {
+	if (mimeType === "image/png") return isValidPng(bytes);
+	if (mimeType === "image/jpeg") return isValidJpeg(bytes);
+	return isValidWebp(bytes);
 }
 
 function requestHeaders(model: VeniceImageModel, options: ImagesOptions): Headers {
