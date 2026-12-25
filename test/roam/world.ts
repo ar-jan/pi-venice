@@ -3,11 +3,14 @@ import { cp, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT as context, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, until, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
-import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { makeThing, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import {
+	builtInPlugin,
+	ids,
 	type PagePerson,
 	person,
 	TEST_MODEL_PROVIDER,
@@ -231,6 +234,35 @@ export async function world(
 		};
 	} catch (error) {
 		await close();
+		throw error;
+	}
+}
+
+/** As `world`, its session working on this device in a folder of its own, which is also the home folder. */
+export async function machineWorld(
+	options: Parameters<typeof world>[0] = {},
+): Promise<World & { readonly folder: string }> {
+	const folder = await realpath(await mkdtemp(join(tmpdir(), "pi-venice-work-")));
+	const home = process.env.HOME;
+	const restore = async () => {
+		if (home === undefined) delete process.env.HOME;
+		else process.env.HOME = home;
+		await rm(folder, { recursive: true, force: true });
+	};
+	// The uploads folder is below the home folder.
+	process.env.HOME = folder;
+	try {
+		const beside = [...(options.beside ?? []), builtInPlugin("providers"), builtInPlugin("environments")];
+		const w = await world({ ...options, beside }, async (server) => {
+			const machine = await server.host.root(async (ctx) => {
+				const one = await ctx.get(OneThing, { kind: ThisDevice.name });
+				return ids.thing(await until(one.thing, (id) => id !== "", within("this device", ctx)), ThisDevice);
+			}, context);
+			return { machine, folder: ids.folder(folder) };
+		});
+		return { ...w, folder, close: () => w.close().finally(restore) };
+	} catch (error) {
+		await restore();
 		throw error;
 	}
 }

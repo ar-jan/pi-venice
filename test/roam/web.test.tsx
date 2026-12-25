@@ -6,8 +6,10 @@ import { describe, it } from "node:test";
 import type { InputOf } from "@earendil-works/pi-roam/v1";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { type MakeState, ThingPart } from "@earendil-works/pi-roam/v1/web";
+import type { ItemCall } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
 import { VENICE_TOOLS, type VeniceProvider, type VeniceProviderId, VeniceTools } from "../../roam/contract.ts";
+import { MadeImages } from "../../roam/tool-cards.tsx";
 import veniceWeb, { VeniceMake } from "../../roam/web.tsx";
 import { failModelLists, fakeVenice, lastKey, makeAs } from "./pages.node.ts";
 
@@ -84,5 +86,14 @@ describe("the Venice provider's pages", () => {
 		await waitFor(() => assert.deepEqual(shown(), rows(true)));
 		await page.user.click(document.querySelector<HTMLElement>('[data-switch="scrape"]')!);
 		await waitFor(() => assert.deepEqual(shown(), rows(false)));
+	});
+
+	it("shows the files an image call saved", async () => {
+		const page = await componentPage({ as: "viewer", facets: WEB });
+		const call = { subject: { images: [{ path: "/work/art/dot.png" }, { mimeType: "image/png" }] } };
+		page.render(<MadeImages call={call as unknown as ItemCall} />);
+		await page.screen.findByText("dot.png");
+		await page.screen.findByText("Generated with Venice");
+		assert.equal(document.querySelectorAll("[data-venice-image]").length, 1);
 	});
 });

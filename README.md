@@ -47,8 +47,9 @@ pi-roam plugin install git:github.com/ar-jan/pi-venice
 ```
 
 Then add **Venice AI** in a place's Settings with an API key. Chat models appear in the model picker; image and
-decision models work through Pi Roam's own model tools. Agents also get web search and scraping, which start **on** and
-are billed per call; switch them off under **Venice tools**. See the [plugin's README](roam/README.md).
+decision models work through Pi Roam's own model tools. Agents also get web search, scraping and an image tool with
+Venice's own options, which start **on** and are billed per call; switch them off under **Venice tools**. See the
+[plugin's README](roam/README.md).
 
 It shares no configuration with Pi: keys, `models.json` settings and `VENICE_API_KEY` variables are not read, and key
 rotation, custom gateways and per-model `venice_parameters` are not available there.
@@ -84,8 +85,9 @@ The integration tests use a local chat endpoint and mocked Venice responses, inc
 running tools through Pi's codemode sandbox. They require no Venice API key.
 
 CI runs `npm run check` against the minimum supported Pi version and the version in the lockfile.
-A non-blocking job also checks the latest release. To update the development target:
+A non-blocking job also checks the latest release, and another runs `npm run check:roam`. To update the development target:
 
 ```bash
 npm install -D @earendil-works/pi-ai@latest @earendil-works/pi-coding-agent@latest @earendil-works/pi-tui@latest
+npm install -DE @earendil-works/pi-roam@latest  # pins the same pi-ai version: update both together
 ```

@@ -1,17 +1,13 @@
 /** What a session's requests send to Venice, through Pi Roam's own provider plumbing and model tools. */
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, until } from "@earendil-works/pi-roam/v1";
-import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { builtInPlugin, ids, ROOT_CONVERSATION, within } from "@earendil-works/pi-roam/v1/testing";
 import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { VeniceProviderId } from "../../roam/contract.ts";
 import { withoutKey } from "../../roam/redact.ts";
-import { json, KEY, makeProvider, PNG, ready, type VeniceRequest, type World, world } from "./world.ts";
+import { json, KEY, machineWorld, makeProvider, PNG, ready, type VeniceRequest, type World } from "./world.ts";
 
 function chatStream(cost: number): Response {
 	const chunk = (body: object) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", ...body })}\n\n`;
@@ -36,33 +32,20 @@ function chatStream(cost: number): Response {
 }
 
 describe("requests to Venice from a session", () => {
-	let folder: string;
 	let w: World;
 	let provider: VeniceProviderId;
-	const saved = { home: process.env.HOME, key: process.env.VENICE_API_KEY_2 };
+	const savedKey = process.env.VENICE_API_KEY_2;
 
 	before(async () => {
-		folder = await realpath(await mkdtemp(join(tmpdir(), "pi-venice-work-")));
-		// Generated images go to the uploads folder below the home folder.
-		process.env.HOME = folder;
 		process.env.VENICE_API_KEY_2 = "server-owners-key";
-		w = await world({ beside: ["model-tools", "providers", "environments"].map(builtInPlugin), settings: "agent thing" }, async (server) => {
-			const machine = await server.host.root(async (ctx) => {
-				const one = await ctx.get(OneThing, { kind: ThisDevice.name });
-				return ids.thing(await until(one.thing, (id) => id !== "", within("this device", ctx)), ThisDevice);
-			}, context);
-			return { machine, folder: ids.folder(folder) };
-		});
+		w = await machineWorld({ beside: [builtInPlugin("model-tools")], settings: "agent thing" });
 		provider = await makeProvider(w.server, w.harness.workspace, w.maker);
 		await ready(w, provider);
 	});
 	after(async () => {
 		await w?.close();
-		for (const [name, value] of [["HOME", saved.home], ["VENICE_API_KEY_2", saved.key]] as const) {
-			if (value === undefined) delete process.env[name];
-			else process.env[name] = value;
-		}
-		await rm(folder, { recursive: true, force: true });
+		if (savedKey === undefined) delete process.env.VENICE_API_KEY_2;
+		else process.env.VENICE_API_KEY_2 = savedKey;
 	});
 
 	const answering = async (answer: (request: VeniceRequest) => Response | undefined, run: () => Promise<void>) => {

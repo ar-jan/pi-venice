@@ -23,7 +23,7 @@ import { toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
 import { VENICE_NAME, VENICE_TOOLS, VeniceProvider, VeniceTools } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { TOOL_CARDS } from "./tool-cards.ts";
+import { TOOL_CARDS } from "./tool-cards.tsx";
 
 const FLOW = flowOf(VeniceProvider);
 
@@ -123,6 +123,8 @@ export default defineFacet((_host, self) => {
 		labels: {
 			search: { label: messages.message("toolSearch") },
 			scrape: { label: messages.message("toolScrape") },
+			image: { label: messages.message("toolImage"), line: messages.message("toolImageLine") },
+			image_models: { label: messages.message("toolImageModels") },
 		},
 	});
 	for (const { tool, card } of TOOL_CARDS) toolCard(self, tool, card);

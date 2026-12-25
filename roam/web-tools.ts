@@ -1,4 +1,4 @@
-/** The Venice tools of a session's agents, behind code mode. */
+/** Venice's web tools, behind code mode. */
 import {
 	agentTool,
 	arr,
@@ -9,10 +9,9 @@ import {
 	obj,
 	oneOf,
 	opt,
-	PluginError,
 	str,
 } from "@earendil-works/pi-roam/v1";
-import { answered, type CodeModeTool, defineTool, type HeldThing } from "@earendil-works/pi-roam/v1/worker/harness";
+import { answered, type CodeModeTool, defineTool } from "@earendil-works/pi-roam/v1/worker/harness";
 import { type AugmentCallOptions, truncateStructuredText } from "../core/augment.ts";
 import { Keyring } from "../core/key-rotation.ts";
 import { scrapePage, validateScrapeUrl } from "../core/scrape.ts";
@@ -26,21 +25,9 @@ import {
 	VENICE_SEARCH_PROVIDERS,
 } from "../core/search.ts";
 import { VENICE_BASE_URL } from "../core/wire.ts";
-import { type VeniceProvider, VeniceTools } from "./contract.ts";
-import { messages } from "./messages.ts";
-import { venicePlugin } from "./plugin.ts";
+import { VeniceTools } from "./contract.ts";
+import { type NearestProvider, noProvider } from "./provider-access.ts";
 import { withoutKey } from "./redact.ts";
-
-/** The nearest Venice provider the session's agents may use now, if any. */
-export type NearestProvider = () => HeldThing<typeof VeniceProvider> | undefined;
-
-function noProvider(): PluginError {
-	return new PluginError(
-		venicePlugin.id("no-provider"),
-		"venice: no Venice AI model provider here that this session may use; ask a person to add one in the place's Settings",
-		{ message: messages.message("noProvider") },
-	);
-}
 
 /** Runs `call` with the nearest provider's key, asked for this call alone and kept out of its error. */
 async function withKey<T>(
@@ -121,6 +108,6 @@ function scrape(nearest: NearestProvider) {
 	});
 }
 
-export function veniceTools(nearest: NearestProvider): readonly CodeModeTool[] {
+export function veniceWebTools(nearest: NearestProvider): readonly CodeModeTool[] {
 	return [search(nearest), scrape(nearest)] as readonly CodeModeTool[];
 }

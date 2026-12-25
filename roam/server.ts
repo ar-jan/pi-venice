@@ -113,6 +113,8 @@ export default defineFacet((host, self) => {
 				modelsRefreshedAt: account.refreshedAt,
 				refreshModels: (_args, ctx) => account.refresh({}, ctx),
 				promptCache: promptCache.value,
+				imageModels: async (_args, ctx) =>
+					modelsOf(await account.definitions({}, ctx)).filter((model) => isModelType(model, "image")),
 				setPromptCache: (change, ctx) => setPromptCache(promptCache, change, ctx),
 				authorize: async (_args, ctx) => ({
 					auth: { apiKey: await account.key({}, ctx) },

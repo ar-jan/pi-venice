@@ -4,15 +4,15 @@ import { BACKGROUND_CONTEXT as context, withTicks } from "@earendil-works/pi-roa
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { within } from "@earendil-works/pi-roam/v1/testing";
 import { VeniceTools } from "../../roam/contract.ts";
-import { json, KEY, makeProvider, ready, type World, world } from "./world.ts";
+import { json, KEY, machineWorld, makeProvider, ready, type World } from "./world.ts";
 
 const SEARCH = "arjan__venice__tools__search";
 const SCRAPE = "arjan__venice__tools__scrape";
 
-describe("the Venice tools", () => {
+describe("the Venice web tools", () => {
 	let w: World;
 	before(async () => {
-		w = await world();
+		w = await machineWorld();
 	});
 	after(() => w.close());
 	afterEach(() => {
