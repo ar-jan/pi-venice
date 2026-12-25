@@ -7,8 +7,10 @@ search, page reading and image generation, all over your own Venice API key.
 
 - **Add it:** in a place's Settings, + New → Venice AI, enter an API key from [venice.ai](https://venice.ai/settings/api)
   and press Make. Everyone whose sessions use that place can then choose its models, billed to that key.
-- **Its Settings** show the models and when they were last refreshed, and let its maker refresh them, enter another key,
-  and change the prompt cache. The list also refreshes by itself every four hours while in use.
+- **Its Settings** show the models and when they were last refreshed, and let its maker refresh them and enter another
+  key. The list also refreshes by itself every four hours while in use.
+- **Prompt caching** works on normal turns. Background cache warming is disabled: Pi Roam 1.12 could otherwise
+  replay a previous prompt to a new gateway without a new turn.
 - **Model names** say how Venice handles your data: `private` or `anonymized`, `TEE` for models in an attested enclave,
   and `deprecated` with a date for those going away.
 - **A gateway or proxy:** under **Advanced** in its Settings, a provider can use another address than Venice's own,
@@ -73,5 +75,5 @@ return made.images;
   scrape, so Pi doesn't count it.
 - An interrupted search, scrape or image is not run again after a restart: it may have been billed.
 - `image` never overwrites a file. An image that can't be saved where it was asked for goes to the session's uploads
-  folder.
+  folder. On remote machines a named output needs hard links and `/bin/ln -T`; otherwise it goes to uploads.
 - Environment variables such as `VENICE_API_KEY` are not read: they belong to whoever runs the server.

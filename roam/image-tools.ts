@@ -35,9 +35,9 @@ import {
 	matchImageModels,
 	priceSummary,
 } from "../core/image-options.ts";
-import { MAX_INPUT_IMAGE_BYTES, MAX_STYLE_REFERENCE_BYTES, type VeniceImageModel } from "../core/images.ts";
+import { checkImageInputs, checkStyleInputs, type VeniceImageModel } from "../core/images.ts";
 import { VeniceTools } from "./contract.ts";
-import { planOutput, readImage, saveImages } from "./image-files.ts";
+import { planOutput, readImages, saveImages } from "./image-files.ts";
 import { venicePlugin } from "./plugin.ts";
 import { type HeldProvider, type NearestProvider, noProvider } from "./provider-access.ts";
 
@@ -138,15 +138,18 @@ function image(source: ImageToolSource) {
 				);
 			}
 			const { held, models } = await imageModels(source, context);
-			const { id } = findImageModel(models, asked, inputs.length > 0, LISTING);
+			const selected = findImageModel(models, asked, inputs.length > 0, LISTING);
+			const { id } = selected;
+			checkImageInputs(selected, inputs.length);
+			checkStyleInputs(selected, style_references);
 			const destination = await planOutput(env, output_path, format, options.variants ?? 1, context);
-			const files = await Promise.all(inputs.map((path) => readImage(env, path, MAX_INPUT_IMAGE_BYTES, context)));
-			const styles = await Promise.all(
-				style_references.map(async ({ path, strength }) => {
-					const { mimeType, data } = await readImage(env, path, MAX_STYLE_REFERENCE_BYTES, context);
-					return { image: `data:${mimeType};base64,${data}`, ...(strength === undefined ? {} : { strength }) };
-				}),
-			);
+			const multi = inputs.length > 1 || options.quality !== undefined;
+			const files = await readImages(env, inputs, multi ? "multi-edit" : "edit", context);
+			const references = await readImages(env, style_references.map(({ path }) => path), "style", context);
+			const styles = references.map(({ mimeType, data }, i) => {
+				const { strength } = style_references[i];
+				return { image: `data:${mimeType};base64,${data}`, ...(strength === undefined ? {} : { strength }) };
+			});
 			const access = source.models();
 			if (access === undefined) throw new Error("venice: the session's models are still loading; try again");
 			const model = await access.model(held.thing, id as ModelId, "image", context);

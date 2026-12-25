@@ -1,8 +1,10 @@
-/** Image files on the machine a conversation works on, read and written through its environment. */
+/** Image files on the machine a conversation works on. */
 import { randomBytes } from "node:crypto";
-import type { Context } from "@earendil-works/pi-roam/v1";
+import { writeFile } from "node:fs/promises";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv, ImageContent } from "@earendil-works/pi-roam/v1/worker";
 import { FORMAT_EXTENSIONS, formatOfPath, type ImageFormat, MIME_FORMATS } from "../core/image-options.ts";
+import { checkMultiEditSize, MAX_INPUT_IMAGE_BYTES, MAX_STYLE_REFERENCE_BYTES } from "../core/images.ts";
 
 type FileResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Error };
 
@@ -26,19 +28,40 @@ function typeOf(bytes: Uint8Array): string | undefined {
 	return text.startsWith("RIFF") && text.endsWith("WEBP") ? "image/webp" : undefined;
 }
 
-export async function readImage(
+/** Check the whole batch before loading it, then read one file at a time, bounded by its checked size. */
+export async function readImages(
 	env: ExecutionEnv,
-	path: string,
-	maxBytes: number,
+	paths: readonly string[],
+	kind: "edit" | "multi-edit" | "style",
 	context: Context,
-): Promise<ImageContent> {
-	const file = await fullPath(env, path, context);
-	const { size } = done(await env.fileInfo(file, context), `Cannot read image ${file}`);
-	if (size >= maxBytes) throw new Error(`${file} must be under ${maxBytes / 1024 / 1024} MB`);
-	const bytes = done(await env.readBinaryFile(file, context), `Cannot read image ${file}`);
-	const mimeType = typeOf(bytes);
-	if (mimeType === undefined) throw new Error(`${file} is not a PNG, JPEG, WebP or GIF image`);
-	return { type: "image", mimeType, data: Buffer.from(bytes).toString("base64") };
+): Promise<ImageContent[]> {
+	const maxBytes = kind === "style" ? MAX_STYLE_REFERENCE_BYTES : MAX_INPUT_IMAGE_BYTES;
+	const opened = [];
+	const images: ImageContent[] = [];
+	let encoded = 0;
+	try {
+		for (const path of paths) {
+			const file = await fullPath(env, path, context);
+			const what = `Cannot read image ${file}`;
+			const reader = done(await env.openBinaryReader(file, undefined, context), what);
+			const entry = { reader, file, size: 0 };
+			opened.push(entry);
+			entry.size = done(await reader.info(context), what).size;
+			if (entry.size >= maxBytes) throw new Error(`${file} must be under ${maxBytes / 1024 / 1024} MB`);
+			encoded += 4 * Math.ceil(entry.size / 3);
+			if (kind === "multi-edit") checkMultiEditSize(encoded);
+		}
+		for (const { reader, file, size } of opened) {
+			const bytes = done(await reader.read(0, size + 1, context), `Cannot read image ${file}`);
+			if (bytes.length !== size) throw new Error(`${file} changed size while being read`);
+			const mimeType = typeOf(bytes);
+			if (mimeType === undefined) throw new Error(`${file} is not a PNG, JPEG, WebP or GIF image`);
+			images.push({ type: "image", mimeType, data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64") });
+		}
+		return images;
+	} finally {
+		await Promise.all(opened.map(({ reader }) => reader.close(BACKGROUND_CONTEXT)));
+	}
 }
 
 /** Where a call's images go: named files, or the session's uploads folder. */
@@ -74,6 +97,38 @@ async function assertFree(env: ExecutionEnv, path: string, context: Context): Pr
 
 export type SavedImage = { path?: string; mimeType: string };
 
+/** Publish to a new name only. ExecutionEnv.writeFile and renameFile both replace an existing file. */
+async function writeNew(env: ExecutionEnv, path: string, image: ImageContent, upload: boolean, context: Context) {
+	const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+	done(await env.createDir(folder, { recursive: true }, context), folder);
+	const bytes = Buffer.from(image.data, "base64");
+	// This device shares Node's file namespace, including when Pi uses its local daemon.
+	if (env.id === "node:local") {
+		await writeFile(path, bytes, { flag: "wx", signal: context.abortSignal });
+		return path;
+	}
+
+	// On a remote machine write inside a newly claimed directory. For an explicit name, publish
+	// with a hard link (no shell, no replacement, no following a destination directory). If the
+	// machine lacks ln -T or hard links, keep the image in uploads rather than risking a clobber.
+	const dir = done(await env.joinPath([folder, `venice-${randomBytes(12).toString("hex")}`], context), folder);
+	const staged = done(await env.joinPath([dir, path.slice(folder.length)], context), path);
+	done(await env.createDir(dir, { recursive: false }, context), dir);
+	let keep = false;
+	try {
+		done(await env.writeFile(staged, bytes, context), staged);
+		if (upload) {
+			keep = true;
+			return staged;
+		}
+		const result = done(await env.exec(["/bin/ln", "-T", staged, path], { timeout: 10 }, context), path);
+		if (result.exitCode !== 0) throw new Error(`Cannot exclusively create ${path} with ln -T`);
+		return path;
+	} finally {
+		if (!keep) await env.remove(dir, { recursive: true, force: true }, BACKGROUND_CONTEXT);
+	}
+}
+
 /**
  * Writes paid images to their destination, or else to the session's folder in `uploads()`. Never throws for a file: the
  * images are paid for, and the caller still has them.
@@ -87,12 +142,7 @@ export async function saveImages(
 ): Promise<{ readonly saved: SavedImage[]; readonly notices: string[] }> {
 	const saved: SavedImage[] = [];
 	const notices: string[] = [];
-	const prefix = randomBytes(4).toString("hex");
-	const write = async (path: string, image: ImageContent) => {
-		const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
-		done(await env.createDir(folder, { recursive: true }, context), folder);
-		done(await env.writeFile(path, Buffer.from(image.data, "base64"), context), path);
-	};
+	const prefix = randomBytes(12).toString("hex");
 	const attempt = async (what: string, run: () => Promise<string>): Promise<string | undefined> => {
 		try {
 			return await run();
@@ -107,12 +157,7 @@ export async function saveImages(
 		const wanted = paths?.[at];
 		let path: string | undefined;
 		if (wanted !== undefined) {
-			path = await attempt("the image", async () => {
-				// Something may have taken the name while the image was made.
-				await assertFree(env, wanted, context);
-				await write(wanted, image);
-				return wanted;
-			});
+			path = await attempt("the image", () => writeNew(env, wanted, image, false, context));
 			if (path !== undefined && formatOfPath(path) !== format) {
 				notices.push(`${path} contains ${image.mimeType} data, which Venice returned instead.`);
 			}
@@ -120,8 +165,7 @@ export async function saveImages(
 		path ??= await attempt("the image to the uploads folder", async () => {
 			const name = `${prefix}-venice${at === 0 ? "" : `-${at + 1}`}${format === undefined ? ".bin" : FORMAT_EXTENSIONS[format]}`;
 			const file = done(await env.joinPath([...(await uploads()), name], context), name);
-			await write(file, image);
-			return file;
+			return writeNew(env, file, image, true, context);
 		});
 		saved.push({ ...(path === undefined ? {} : { path }), mimeType: image.mimeType });
 	}

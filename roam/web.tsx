@@ -25,7 +25,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { SignInForm, SignInResume } from "@earendil-works/pi-roam/v1/web/auth";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
-import { ModelsRefreshedRow, ModelsRow, PromptCacheSettings } from "@earendil-works/pi-roam/v1/web/providers";
+import { ModelsRefreshedRow, ModelsRow } from "@earendil-works/pi-roam/v1/web/providers";
 import { toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
 import { VENICE_NAME, VENICE_TOOLS, VeniceProvider, VeniceTools } from "./contract.ts";
@@ -61,7 +61,7 @@ export function VeniceMake({ onState, blocked }: MakeProps<InputOf<typeof Venice
 	);
 }
 
-export const SETTINGS_READ = ["info", "models", "modelsRefreshedAt", "promptCache"] as const;
+export const SETTINGS_READ = ["info", "models", "modelsRefreshedAt"] as const;
 
 /** The gateway address, for whoever may set it (a person with Admin). */
 function Gateway({ configure }: { readonly configure: Access<typeof VeniceProvider.contract, "configure"> }) {
@@ -154,14 +154,13 @@ function SignIn({ signIn }: { readonly signIn: Access<typeof VeniceProvider.cont
 }
 
 export function VeniceSettings({
-	thing,
 	held,
 	readOnly,
 }: ThingSettingsProps<typeof VeniceProvider, typeof SETTINGS_READ>) {
 	const text = useMessageText();
 	const manage = readOnly ? undefined : held.can.manage;
 	const refreshing = useAction(manage);
-	const { info, models, modelsRefreshedAt, promptCache } = held.data;
+	const { info, models, modelsRefreshedAt } = held.data;
 	const configure = readOnly ? undefined : held.can.configure;
 	const signIn = readOnly ? undefined : held.can.signIn;
 	return (
@@ -184,7 +183,6 @@ export function VeniceSettings({
 				text={refreshing.error ?? (info.catalog.kind === "failed" ? text(info.catalog.message) : undefined)}
 			/>
 			{signIn === undefined ? null : <SignIn signIn={signIn} />}
-			<PromptCacheSettings promptCache={promptCache} provider={thing} set={manage?.setPromptCache} />
 			{configure === undefined ? null : <Gateway configure={configure} />}
 		</>
 	);

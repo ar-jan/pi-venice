@@ -6,6 +6,7 @@ import type { ModelId } from "@earendil-works/pi-roam/v1/providers";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import { ModelDefinitions } from "@earendil-works/pi-roam/v1/server/providers";
 import { modelProviderCases, person, within } from "@earendil-works/pi-roam/v1/testing";
+import { getPromptCacheTtlMs } from "@earendil-works/pi-roam/v1/worker";
 import { Account } from "../../roam/account.ts";
 import { VeniceProvider, type VeniceProviderId } from "../../roam/contract.ts";
 import { json, makeProvider, type World, world } from "./world.ts";
@@ -51,7 +52,12 @@ describe("the Venice provider on the server", () => {
 			);
 			const chat = (await source.definition(id, "claude-test" as ModelId, ctx)) as any;
 			assert.equal(chat.name, "Claude Test (anonymized)");
-			assert.deepEqual(chat.promptCache, { short: 300 });
+			// Even existing catalogs with a short TTL must not arm a replay that could cross gateways.
+			const stored = (await (await ctx.get(Account, { provider })).definitions({}, ctx)) as any[];
+			assert.equal(stored.find(({ id }) => id === chat.id).promptCache.short, 300);
+			assert.equal(getPromptCacheTtlMs(chat, { cacheRetention: "short" }), undefined);
+			assert.equal(getPromptCacheTtlMs(chat, { cacheRetention: "long" }), undefined);
+			assert.equal(chat.cost.cacheRead, 0.3);
 			const image = (await source.definition(id, "fancy-image" as ModelId, ctx)) as any;
 			assert.equal(image.venice.pricing.byQuality["1K"].low, 0.02);
 			assert.equal(await source.definition(id, "gone" as ModelId, ctx), undefined);

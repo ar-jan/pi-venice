@@ -46,7 +46,6 @@ function cleaned(stream: AssistantMessageEventStream, key: string | undefined): 
 
 export async function veniceRequests(): Promise<Provider> {
 	const chat = withVeniceRequestDefaults(openAICompletionsApi(), clampThinkingLevel);
-	const images = veniceImages(new Keyring());
 	// Pi Roam's worker API has no System One client of its own; pi-ai's TypeSafe provider is one, for any base URL.
 	const systemOne = await loadProvider("typesafe");
 	return {
@@ -58,7 +57,8 @@ export async function veniceRequests(): Promise<Provider> {
 		stream: (model, context, options) => cleaned(chat.stream(model, context, options), options?.apiKey),
 		streamSimple: (model, context, options) => cleaned(chat.streamSimple(model, context, options), options?.apiKey),
 		generateImages: async (model, context, options) => {
-			const result = await images.generateImages(model, context, options);
+			// A Keyring remembers its active key. Keep it no longer than this request.
+			const result = await veniceImages(new Keyring()).generateImages(model, context, options);
 			return result.errorMessage === undefined
 				? result
 				: { ...result, errorMessage: withoutKey(result.errorMessage, options?.apiKey) };

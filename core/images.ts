@@ -24,6 +24,10 @@ export const MAX_PIXEL_GRID_SIDE = 1280;
 const MULTI_EDIT_MAX_BYTES = 32 * 1024 * 1024;
 const MULTI_EDIT_TOO_LARGE = "Multi-edit requests must be under 32 MiB, including base64 data";
 
+export function checkMultiEditSize(bytes: number): void {
+	if (bytes >= MULTI_EDIT_MAX_BYTES) throw new Error(MULTI_EDIT_TOO_LARGE);
+}
+
 interface Price {
 	usd?: number;
 }
@@ -380,19 +384,31 @@ function veniceOptions(model: VeniceImageModel, options: ImagesOptions): VeniceI
 			features.maxSteps ? `${model.id} accepts at most ${features.maxSteps} steps` : `${model.id} does not support steps`,
 		);
 	}
-	if (validated.style_references?.length) {
-		const support = features.styleReferences;
-		if (!support) throw new Error(`${model.id} does not support style_references`);
-		if (validated.style_references.length > support.max) {
-			throw new Error(`${model.id} accepts at most ${support.max} style_references`);
-		}
-		for (const { strength } of validated.style_references) {
-			if (strength !== undefined && !support.strength) {
-				throw new Error(`${model.id} does not support style reference strength`);
-			}
-		}
-	}
+	if (validated.style_references) checkStyleInputs(model, validated.style_references);
 	return validated;
+}
+
+/** Also checked by file-based tools before reading any input data. */
+export function checkStyleInputs(model: VeniceImageModel, references: readonly { strength?: number }[]): void {
+	if (!references.length) return;
+	if (model.api === EDIT_API) throw new Error("style_references is not available for edits");
+	if (!model.venice) return;
+	const support = model.venice.features?.styleReferences;
+	if (!support) throw new Error(`${model.id} does not support style_references`);
+	if (references.length > support.max) throw new Error(`${model.id} accepts at most ${support.max} style_references`);
+	if (!support.strength && references.some(({ strength }) => strength !== undefined)) {
+		throw new Error(`${model.id} does not support style reference strength`);
+	}
+}
+
+export function checkImageInputs(model: VeniceImageModel, count: number): void {
+	if (model.api === GENERATE_API) {
+		if (count) throw new Error(`${model.id} generates from text only; choose an edit model for images`);
+		return;
+	}
+	if (!count) throw new Error(`${model.id} requires an input image`);
+	const max = model.inputLimits?.images?.maxPerRequest;
+	if (max && count > max) throw new Error(`${model.id} accepts at most ${max} input images`);
 }
 
 /** Explicit dimensions: exact on pixel-sized models, a ratio and tier hint on the others. */
@@ -418,8 +434,8 @@ export function buildImageRequest(model: VeniceImageModel, context: ImagesContex
 	const limit = model.venice?.maxPromptLength;
 	if (limit && Array.from(prompt).length > limit) throw new Error(`${model.id} accepts at most ${limit} prompt characters`);
 	const { format = "webp", variants, negative_prompt, ...extra } = veniceOptions(model, options);
+	checkImageInputs(model, inputs.length);
 	if (model.api === GENERATE_API) {
-		if (inputs.length) throw new Error(`${model.id} generates from text only; choose an edit model for images`);
 		if (limit && negative_prompt && Array.from(negative_prompt).length > limit) {
 			throw new Error(`${model.id} accepts at most ${limit} negative_prompt characters`);
 		}
@@ -436,18 +452,13 @@ export function buildImageRequest(model: VeniceImageModel, context: ImagesContex
 			},
 		};
 	}
-	if (!inputs.length) throw new Error(`${model.id} requires an input image`);
-	const max = model.inputLimits?.images?.maxPerRequest;
-	if (max && inputs.length > max) throw new Error(`${model.id} accepts at most ${max} input images`);
 	const edit = { prompt, output_format: format, ...extra, ...shape(model, inputs.length, options) };
 	// Only multi-edit accepts a quality; it also takes a single image.
 	if (inputs.length === 1 && extra.quality === undefined) {
 		return { path: "image/edit", body: { model: model.id, image: inputImage(inputs[0]), ...edit } };
 	}
 	// Don't build a potentially huge body from many inputs only to reject it after JSON encoding.
-	if (inputs.reduce((bytes, image) => bytes + (typeof image.data === "string" ? image.data.length : 0), 0) >= MULTI_EDIT_MAX_BYTES) {
-		throw new Error(MULTI_EDIT_TOO_LARGE);
-	}
+	checkMultiEditSize(inputs.reduce((bytes, image) => bytes + (typeof image.data === "string" ? image.data.length : 0), 0));
 	return { path: "image/multi-edit", body: { modelId: model.id, images: inputs.map(inputImage), ...edit } };
 }
 
@@ -824,9 +835,7 @@ export function veniceImages(keyring: Keyring, lookup: Lookup = () => undefined)
 				const payload = (await options.onPayload?.(body, model)) ?? body;
 				const serialized = JSON.stringify(payload);
 				const bytes = Buffer.byteLength(serialized);
-				if (path === "image/multi-edit" && bytes >= MULTI_EDIT_MAX_BYTES) {
-					throw new Error(MULTI_EDIT_TOO_LARGE);
-				}
+				if (path === "image/multi-edit") checkMultiEditSize(bytes);
 				if (model.inputLimits?.maxRequestBytes && bytes > model.inputLimits.maxRequestBytes) {
 					throw new Error(`${path} exceeds the configured request byte limit`);
 				}
