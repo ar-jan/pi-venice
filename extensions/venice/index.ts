@@ -24,7 +24,7 @@
  *   (see refresh.ts).
  * - Opt-in Venice Augment tools (`venice_scrape`, `venice_search`; see augment.ts, scrape.ts, and
  *   search.ts) are registered inactive (`defaultActive: false`) so users opt in via `defaultTools`
- *   or `--tools`.
+ *   or `--tools`. `venice_image` and `venice_image_models` (see image-tool.ts) are opt-in too.
  */
 
 import {
@@ -45,6 +45,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
 import { fetchVeniceModels } from "./catalog.ts";
 import { EDIT_API, GENERATE_API, veniceImages, type VeniceImageModel } from "./images.ts";
+import { createVeniceImageModelsTool, createVeniceImageTool } from "./image-tool.ts";
 import {
 	candidateKeys,
 	describeKeys,
@@ -137,6 +138,8 @@ export default function (pi: ExtensionAPI) {
 
 	pi.registerTool(createVeniceScrapeTool({ keyring }));
 	pi.registerTool(createVeniceSearchTool({ keyring }));
+	pi.registerTool(createVeniceImageTool());
+	pi.registerTool(createVeniceImageModelsTool());
 
 	pi.registerCommand("venice-key", {
 		description: "Select the active Venice API key",

@@ -1,8 +1,8 @@
 # Tools
 
-`pi-venice` registers optional agent tools backed by Venice AI's `/augment/*` endpoints. Tools are
-registered **inactive by default** (`defaultActive: false`) so they do not spend credits or send
-URLs or queries outside your machine unless you opt in.
+`pi-venice` registers optional agent tools for Venice AI's web search, scraping and image endpoints.
+Tools are registered **inactive by default** (`defaultActive: false`) so they do not spend credits or send
+URLs, queries, prompts or images outside your machine unless you opt in.
 
 They work with any active model in Pi (Venice or otherwise) as long as a Venice API key is
 configured.
@@ -14,7 +14,7 @@ Add the tools you want to `defaultTools` in `~/.pi/agent/settings.json` (or a pr
 
 ```json
 {
-  "defaultTools": ["+venice_search", "+venice_scrape"]
+  "defaultTools": ["+venice_search", "+venice_scrape", "+venice_image", "+venice_image_models"]
 }
 ```
 
@@ -97,11 +97,51 @@ Compared with setting `venice_parameters.enable_web_search` in `models.json` (se
 limit, and search provider explicitly, keeps the search results in the transcript, and works with
 non-Venice chat models.
 
+## `venice_image`
+
+Generates or edits an image, saves it to a file and shows it. It works without codemode. Enable
+`venice_image_models` with it so the model can look up IDs, prices and supported options.
+
+- **Model:** defaults to `z-image-turbo` ($0.01, private). Edits need an explicit edit model.
+- **Input images:** `images` are file paths, sent at full size (under 25 MB each). The first is the
+  base and the rest are references.
+- **Output:** `output_path` must be a new `.webp`, `.png` or `.jpg` file and sets the format. Existing
+  files are never overwritten. Without it, the image goes to a temp file. Several variants are saved
+  as `name-1.webp`, `name-2.webp`, and so on.
+
+| Options | Apply to |
+| --- | --- |
+| `aspect_ratio`, `resolution`, `quality`, `format`, `transparent_background`, `safe_mode`, `enhance_prompt`, `disable_prompt_optimization_thinking` | Generation and edits |
+| `width`, `height`, `variants` (1–4), `negative_prompt`, `seed`, `steps`, `cfg_scale`, `style_preset`, `lora_strength`, `style_references`, `enable_web_search`, `hide_watermark`, `embed_exif_metadata` | Generation only |
+
+**Set `quality` on models that have it.** They default to an expensive level: `gpt-image-2` at 1K
+costs $0.26 by default and $0.02 at `low`.
+
+Options are checked against the catalog, and unsupported ones are rejected before any charge. The
+catalog does not say which models honor `negative_prompt`, `seed`, `cfg_scale`, `style_preset`,
+`lora_strength` or `disable_prompt_optimization_thinking`; Venice may ignore those. Style names are
+listed at [`GET /image/styles`](https://docs.venice.ai/api-reference/endpoint/image/styles).
+
+Each variant is charged. Costs are catalog estimates, and failed requests can still be billed; see
+[Sizing and cost](images.md#sizing-and-cost). The tool is not marked read-only, so permission
+extensions can ask before it runs.
+
+## `venice_image_models`
+
+Lists the cached image models with prices. It is free and sends nothing to Venice.
+
+- **Input:** `{ operation?, query? }`. `operation` is `"generate"` or `"edit"`. All words in `query`
+  must match the ID, name (which includes the privacy tier) or features: `quality`, `transparent`,
+  `styles`, `web`.
+- **Output:** one line per model. When five or fewer match, it adds ratios, resolutions, limits and
+  the price of each quality.
+
 ## Codemode
 
 Run `return await api("venice")` in a `codemode` script to see descriptions and
 TypeScript signatures for the enabled tools in the `venice_augment` namespace (aliases `venice`,
-`augment`). This lookup does not send a request to Venice.
+`augment`). The image tools are in the `venice_images` namespace. These lookups do not send a request
+to Venice.
 
 Tool calls resolve to structured output instead of raw formatted text:
 
@@ -133,6 +173,22 @@ Tool calls resolve to structured output instead of raw formatted text:
   full_output_error?: string;
 }
 ```
+
+`tools.venice_image({ prompt, ... })` returns file paths rather than image data. To show an image,
+pass the result of `tools.read({ path })` to `image()`:
+
+```ts
+{
+  model: string;
+  images: Array<{ path?: string; mime_type: string; width?: number; height?: number }>;
+  notices: string[];
+  estimated_cost_usd?: number;
+}
+```
+
+`tools.venice_image_models({ operation?, query? })` returns
+`{ models: Array<{ id, name, max_input_images?, venice? }> }`, with the metadata described in
+[Choose a model](images.md#choose-a-model).
 
 When a tool is inactive (the default), it is not callable from `codemode` scripts either.
 
