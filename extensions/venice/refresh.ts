@@ -22,6 +22,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { OptionalCatalog } from "../../core/catalog.ts";
+import { NO_VENICE_KEY_ERROR } from "./augment.ts";
 
 /** Covers key resolution plus the catalog request's own 15 s timeout. */
 const REFRESH_TIMEOUT_MS = 20_000;
@@ -179,7 +180,7 @@ export function registerProviderWithRefreshCommand(pi: ExtensionAPI, provider: P
 			// Pi only fetches a catalog for a configured provider and otherwise returns no error.
 			const auth = await ctx.modelRegistry.getProviderAuth(providerId).catch(() => null);
 			if (auth === undefined) {
-				report(ctx, "No Venice API key configured. Run /login venice or set VENICE_API_KEY.", "warning");
+				report(ctx, NO_VENICE_KEY_ERROR, "warning");
 				return;
 			}
 

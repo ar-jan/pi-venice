@@ -363,7 +363,7 @@ function veniceOptions(model: VeniceImageModel, options: ImagesOptions): VeniceI
 		validated.style_references?.length;
 	if (!needsFeatures) return validated;
 	const features = info.features;
-	if (!features) throw new Error("The cached model catalog predates this option; run /venice-refresh-models");
+	if (!features) throw new Error("The saved model list predates this option; refresh the Venice models");
 	if (validated.quality !== undefined && !features.qualities?.includes(validated.quality)) {
 		throw new Error(
 			`${model.id} does not support quality ${validated.quality}; ${features.qualities?.join(", ") ?? "omit quality"}`,

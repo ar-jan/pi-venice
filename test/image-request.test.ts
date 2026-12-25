@@ -176,7 +176,7 @@ describe("Venice image request", () => {
 		}
 
 		const cached = { ...generator, venice: { ...generator.venice!, features: undefined } };
-		assert.throws(() => buildImageRequest(cached, text, venice({ quality: "low" })), /venice-refresh-models/);
+		assert.throws(() => buildImageRequest(cached, text, venice({ quality: "low" })), /refresh the Venice models/);
 		assert.doesNotThrow(() => buildImageRequest(cached, text, venice({ seed: 1 })));
 		const custom = { ...generator, venice: undefined };
 		assert.doesNotThrow(() => buildImageRequest(custom, text, venice({ quality: "low" })));

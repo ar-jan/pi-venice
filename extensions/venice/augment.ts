@@ -29,7 +29,7 @@ import {
 	truncateHead,
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import { NO_VENICE_KEY_ERROR, type VeniceEndpoint } from "../../core/augment.ts";
+import type { VeniceEndpoint } from "../../core/augment.ts";
 import { cleanText, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "../../core/wire.ts";
 
 /** Maximum lines shown in the expanded TUI preview for a text tool result. */
@@ -49,6 +49,9 @@ export const AUGMENT_ANNOTATIONS: ToolAnnotations = {
 	readOnlyHint: true,
 	openWorldHint: true,
 };
+
+/** Says how to add a key in Pi, unlike core's neutral NO_KEY_ERROR. */
+export const NO_VENICE_KEY_ERROR = "No Venice API key configured. Run /login venice or set VENICE_API_KEY.";
 
 /**
  * Resolve Venice's effective base URL, headers, API key, and provider-scoped env.

@@ -8,13 +8,17 @@
  * - Structured output is bounded without splitting UTF-16 surrogate pairs.
  */
 import type { ProviderEnv, ProviderHeaders } from "@earendil-works/pi-ai";
-import { authorizedOutsideKey, candidateKeys, type Keyring, nextKeyOnPaymentRequired } from "./key-rotation.ts";
+import {
+	authorizedOutsideKey,
+	candidateKeys,
+	type Keyring,
+	nextKeyOnPaymentRequired,
+	NO_KEY_ERROR,
+} from "./key-rotation.ts";
 import { isPlainObject, parseVeniceError } from "./wire.ts";
 
 /** Upper bound for `structuredContent` text returned to `codemode` scripts (matches Pi's `bash` tool). */
 export const STRUCTURED_OUTPUT_MAX_BYTES = 1024 * 1024;
-
-export const NO_VENICE_KEY_ERROR = "No Venice API key configured. Run /login venice or set VENICE_API_KEY.";
 
 export interface VeniceEndpoint {
 	baseUrl: string;
@@ -116,7 +120,7 @@ export async function postVeniceAugmentJson(
 	if (!outsideKey) {
 		keys = candidateKeys(endpoint.apiKey, endpoint.env);
 		key = keyring.select(keys);
-		if (!key) throw new Error(NO_VENICE_KEY_ERROR);
+		if (!key) throw new Error(NO_KEY_ERROR);
 	}
 
 	const serializedJson = body.kind === "json" ? JSON.stringify(body.data) : undefined;

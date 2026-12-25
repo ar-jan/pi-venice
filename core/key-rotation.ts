@@ -44,6 +44,9 @@ import { host } from "./host.ts";
 import { forwardToTerminal, type TerminalEvent } from "./stream.ts";
 import { emptyUsage } from "./usage.ts";
 
+/** Neutral wording: how to add a key differs per host. */
+export const NO_KEY_ERROR = "No Venice API key is configured";
+
 export const FALLBACK_KEY_PREFIX = "VENICE_API_KEY_";
 const FALLBACK_KEY_RE = /^VENICE_API_KEY_(\d+)$/;
 
@@ -234,7 +237,7 @@ function rotatedAttempt<T extends StreamOptions>(
 	const first = keyring.select(keys);
 	if (!first) {
 		// Pi only calls a provider with a resolved key; keep the failure explicit if that changes.
-		out.push(errorEvent("No Venice API key is configured"));
+		out.push(errorEvent(NO_KEY_ERROR));
 		out.end();
 		return out;
 	}
@@ -345,7 +348,7 @@ export async function runWithKeyRotation<TModel, T extends ProviderRequestOption
 	if (authorizedOutsideKey(options)) return send(options);
 	const keys = candidateKeys(options.apiKey, options.env);
 	let key = keyring.select(keys);
-	if (!key) throw new Error("No Venice API key is configured");
+	if (!key) throw new Error(NO_KEY_ERROR);
 	const baseFetch = options.fetch ?? globalThis.fetch;
 	for (;;) {
 		const tracked = trackedAttemptOptions<TModel, T>(options, key, baseFetch);
