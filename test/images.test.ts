@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { toPiImageModel } from "../core/catalog.ts";
+import { veniceImages } from "../core/images.ts";
+import { Keyring } from "../core/key-rotation.ts";
 import { createVeniceProvider } from "../extensions/venice/index.ts";
-import { toPiImageModel } from "../extensions/venice/catalog.ts";
-import { veniceImages } from "../extensions/venice/images.ts";
-import { Keyring } from "../extensions/venice/keyring.ts";
 import { isolateKeyEnvironment } from "./helpers/keys.ts";
 import { makeSession } from "./helpers/session.ts";
 

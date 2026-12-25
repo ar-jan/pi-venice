@@ -23,15 +23,17 @@ import type {
 } from "@earendil-works/pi-ai";
 import {
 	candidateKeys,
-	describeKeys,
 	Keyring,
 	keyFingerprint,
-	loadPreferredKeyHash,
 	nextFallbackIndex,
-	savePreferredKeyHash,
-	veniceApiKeyAuth,
 	withClassifierKeyRotation,
 	withKeyRotation,
+} from "../core/key-rotation.ts";
+import {
+	describeKeys,
+	loadPreferredKeyHash,
+	savePreferredKeyHash,
+	veniceApiKeyAuth,
 } from "../extensions/venice/keyring.ts";
 import { isolateKeyEnvironment } from "./helpers/keys.ts";
 

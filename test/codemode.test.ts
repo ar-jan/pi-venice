@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { VENICE_BASE_URL } from "../extensions/venice/augment.ts";
+import { VENICE_BASE_URL } from "../core/wire.ts";
 import { isolateKeyEnvironment } from "./helpers/keys.ts";
 import { makeSession } from "./helpers/session.ts";
 

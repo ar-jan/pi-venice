@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { toPiImageModel } from "../extensions/venice/catalog.ts";
-import {
-	buildImageRequest,
-	EDIT_API,
-	GENERATE_API,
-	imageUsage,
-	type VeniceImageSpec,
-} from "../extensions/venice/images.ts";
+import { toPiImageModel } from "../core/catalog.ts";
+import { buildImageRequest, EDIT_API, GENERATE_API, imageUsage, type VeniceImageSpec } from "../core/images.ts";
+import "../extensions/venice/host.ts";
 
 const prompt = { type: "text" as const, text: "a fox" };
 const text = { input: [prompt] };

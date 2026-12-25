@@ -1,18 +1,16 @@
 /** Native Venice image generation and editing: catalog metadata, request validation, pricing, and binary transport. */
-import {
-	getIdentityHeaders,
-	mergeHeaders,
-	type AssistantImages,
-	type ImageApi,
-	type ImageContent,
-	type ImageModel,
-	type ImagesContext,
-	type ImagesOptions,
-	type ProviderImages,
-	type Usage,
+import type {
+	AssistantImages,
+	ImageApi,
+	ImageContent,
+	ImageModel,
+	ImagesContext,
+	ImagesOptions,
+	ProviderImages,
+	Usage,
 } from "@earendil-works/pi-ai";
-import { getImageDimensions } from "@earendil-works/pi-tui";
-import { type Keyring, runWithKeyRotation } from "./keyring.ts";
+import { host } from "./host.ts";
+import { type Keyring, runWithKeyRotation } from "./key-rotation.ts";
 import { emptyUsage } from "./usage.ts";
 import { cleanText, isPlainObject, parseVeniceError, singleLine } from "./wire.ts";
 
@@ -283,7 +281,7 @@ function inputImage({ data, mimeType }: ImageContent): string {
 		throw new Error("Expected a base64 PNG, JPEG, WebP or GIF input image");
 	}
 	if (Buffer.byteLength(data, "base64") >= MAX_INPUT_IMAGE_BYTES) throw new Error("Each edit image must be under 25 MB");
-	const dimensions = getImageDimensions(data, mimeType);
+	const dimensions = host().getImageDimensions?.(data, mimeType);
 	if (dimensions) {
 		const pixels = dimensions.widthPx * dimensions.heightPx;
 		if (pixels < 16_384 || pixels > 33_177_600) {
@@ -649,7 +647,7 @@ function isValidImage(bytes: Buffer, mimeType: (typeof IMAGE_TYPES)[number]): bo
 }
 
 function requestHeaders(model: VeniceImageModel, options: ImagesOptions): Headers {
-	const headers = new Headers({ ...getIdentityHeaders(model, options.identity), "content-type": "application/json" });
+	const headers = new Headers({ ...host().getIdentityHeaders(model, options.identity), "content-type": "application/json" });
 	if (options.apiKey) headers.set("authorization", `Bearer ${options.apiKey}`);
 	for (const [name, value] of Object.entries(options.headers ?? {})) {
 		if (value === null) headers.delete(name);
@@ -834,7 +832,7 @@ export function veniceImages(keyring: Keyring, lookup: Lookup = () => undefined)
 				}
 				const timeout = AbortSignal.timeout(options.timeoutMs ?? 300_000);
 				const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-				const headers = mergeHeaders(model.headers, options.headers);
+				const headers = host().mergeHeaders(model.headers, options.headers);
 				const url = `${model.baseUrl.replace(/\/+$/, "")}/${path}`;
 				return await runWithKeyRotation<ImageModel<ImageApi>, ImagesOptions, AssistantImages>(
 					keyring, { ...options, signal, headers }, async (attempt) => {

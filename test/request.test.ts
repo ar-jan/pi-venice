@@ -9,7 +9,9 @@ import type {
 	StreamOptions,
 	Usage,
 } from "@earendil-works/pi-ai";
-import { applyVeniceDefaults, imagesToOmit, withVeniceRequestDefaults, withVeniceUsage } from "../extensions/venice/request.ts";
+import { applyVeniceDefaults, imagesToOmit, withVeniceRequestDefaults } from "../core/request.ts";
+import { withVeniceUsage } from "../core/usage.ts";
+import "../extensions/venice/host.ts";
 
 const body = (extra: Record<string, unknown> = {}) => ({ model: "kimi-k3", messages: [], ...extra });
 

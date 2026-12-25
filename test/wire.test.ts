@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cleanText, parseVeniceError } from "../extensions/venice/wire.ts";
+import { cleanText, parseVeniceError } from "../core/wire.ts";
 
 describe("Venice wire helpers", () => {
 	it("normalizes line endings and strips control characters while preserving indentation", () => {

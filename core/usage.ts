@@ -11,16 +11,15 @@
  * prices: web search adds about $0.01 a request, so a search turn can cost 20 times its tokens. The
  * per-category amounts stay catalog estimates (see applyVeniceReportedCost).
  */
-import {
-	type Api,
-	type AssistantMessage,
-	type AssistantMessageEvent,
-	type AssistantMessageEventStream,
-	calculateCost,
-	createAssistantMessageEventStream,
-	type Model,
-	type Usage,
+import type {
+	Api,
+	AssistantMessage,
+	AssistantMessageEvent,
+	AssistantMessageEventStream,
+	Model,
+	Usage,
 } from "@earendil-works/pi-ai";
+import { host } from "./host.ts";
 import { forwardToTerminal } from "./stream.ts";
 import { isPlainObject } from "./wire.ts";
 
@@ -94,7 +93,7 @@ export function applyVeniceCacheWriteUsage(usage: Usage, model: Model<Api>, writ
 	usage.input -= moved;
 	usage.cacheWrite = moved;
 	usage.totalTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
-	calculateCost(model, usage);
+	host().calculateCost(model, usage);
 }
 
 /**
@@ -139,7 +138,7 @@ export function withVeniceUsage(
 	model: Model<Api>,
 	observation: UsageObservation,
 ): AssistantMessageEventStream {
-	const forwarded = createAssistantMessageEventStream();
+	const forwarded = host().createAssistantMessageEventStream();
 	let last: AssistantMessage | undefined;
 	const forward = (event: AssistantMessageEvent) => {
 		last = eventMessage(event);

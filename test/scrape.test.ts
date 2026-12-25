@@ -6,19 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { Text } from "@earendil-works/pi-tui";
-import {
-	AUGMENT_ANNOTATIONS,
-	extractBilledUsage,
-	postVeniceAugmentJson,
-	resolveVeniceEndpoint,
-	truncateStructuredText,
-	VENICE_AUGMENT_NAMESPACE,
-	VENICE_BASE_URL,
-} from "../extensions/venice/augment.ts";
-import { Keyring } from "../extensions/venice/keyring.ts";
+import { postVeniceAugmentJson, truncateStructuredText } from "../core/augment.ts";
+import { Keyring } from "../core/key-rotation.ts";
+import { validateScrapeUrl } from "../core/scrape.ts";
+import { extractBilledUsage } from "../core/usage.ts";
+import { VENICE_BASE_URL } from "../core/wire.ts";
+import { AUGMENT_ANNOTATIONS, resolveVeniceEndpoint, VENICE_AUGMENT_NAMESPACE } from "../extensions/venice/augment.ts";
 import {
 	createVeniceScrapeTool,
-	validateScrapeUrl,
 	VENICE_SCRAPE_TOOL_NAME,
 	veniceScrapeOutputSchema,
 	type VeniceScrapeDetails,

@@ -21,6 +21,7 @@ import {
 	type Provider,
 } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { OptionalCatalog } from "../../core/catalog.ts";
 
 /** Covers key resolution plus the catalog request's own 15 s timeout. */
 const REFRESH_TIMEOUT_MS = 20_000;
@@ -37,7 +38,7 @@ interface RefreshCommand {
 const activeCommand = new AsyncLocalStorage<RefreshCommand>();
 
 /** Only the explicit refresh that encountered the fallback should report it. */
-export function noteCatalogFallback(type: "decision" | "image" | "inpaint", hasCache: boolean): void {
+export function noteCatalogFallback(type: OptionalCatalog, hasCache: boolean): void {
 	const command = activeCommand.getStore();
 	if (!command) return;
 	const name = { decision: "Decision", image: "Image generation", inpaint: "Image edit" }[type];

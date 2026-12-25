@@ -5,23 +5,22 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { type JsonObject, validateToolArguments } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
+import { Keyring } from "../core/key-rotation.ts";
 import {
-	AUGMENT_ANNOTATIONS,
-	VENICE_AUGMENT_NAMESPACE,
-	VENICE_BASE_URL,
-} from "../extensions/venice/augment.ts";
-import { Keyring } from "../extensions/venice/keyring.ts";
-import {
-	createVeniceSearchTool,
 	prepareSearchArguments,
 	truncateStructuredResults,
 	validateSearchInput,
 	VENICE_SEARCH_MAX_QUERY_LENGTH,
+	type VeniceSearchResultItem,
+} from "../core/search.ts";
+import { VENICE_BASE_URL } from "../core/wire.ts";
+import { AUGMENT_ANNOTATIONS, VENICE_AUGMENT_NAMESPACE } from "../extensions/venice/augment.ts";
+import {
+	createVeniceSearchTool,
 	VENICE_SEARCH_TOOL_NAME,
 	veniceSearchOutputSchema,
 	veniceSearchParamsSchema,
 	type VeniceSearchDetails,
-	type VeniceSearchResultItem,
 	type VeniceSearchStructuredOutput,
 } from "../extensions/venice/search.ts";
 import { checkCancellation, fakeRenderContext, fakeToolContext, plainTheme, renderText } from "./helpers/augment.ts";

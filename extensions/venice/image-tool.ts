@@ -1,5 +1,5 @@
 /**
- * `venice_image` and `venice_image_models`: direct tools over the Venice image models in images.ts.
+ * `venice_image` and `venice_image_models`: direct tools over the Venice image models in core/images.ts.
  *
  * Codemode's `models.generateImages()` reaches the same models but only accepts an aspect ratio and
  * a size, and reads input files through `read`, which may downscale them. These tools add Venice's
@@ -28,8 +28,8 @@ import {
 	MAX_STYLE_REFERENCE_BYTES,
 	type VeniceImageModel,
 	type VeniceImageOptions,
-} from "./images.ts";
-import { cleanText, VENICE_PROVIDER_ID } from "./wire.ts";
+} from "../../core/images.ts";
+import { cleanText, VENICE_PROVIDER_ID } from "../../core/wire.ts";
 
 export const VENICE_IMAGE_TOOL_NAME = "venice_image";
 export const VENICE_IMAGE_MODELS_TOOL_NAME = "venice_image_models";

@@ -10,5 +10,5 @@
     "strict": true,
     "types": ["node"]
   },
-  "include": ["extensions/**/*.ts", "test/**/*.ts"]
+  "include": ["core/**/*.ts", "extensions/**/*.ts", "test/**/*.ts"]
 }

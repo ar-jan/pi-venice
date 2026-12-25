@@ -57,6 +57,11 @@ npm run typecheck        # tsc --noEmit
 npm run check            # both
 ```
 
+`core/` holds the code that talks to Venice: catalog, requests, key rotation, usage, images, search and
+scraping. It has no runtime dependency on Pi, so that a Pi Roam plugin can share it; Pi's functions are
+passed in through `setHost()`. `extensions/venice/` holds what is specific to Pi: login, commands, tools
+and their rendering.
+
 The integration tests use a local chat endpoint and mocked Venice responses, including when
 running tools through Pi's codemode sandbox. They require no Venice API key.
 
