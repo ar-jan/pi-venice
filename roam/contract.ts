@@ -1,6 +1,10 @@
-/** The Venice model provider kind: one person's API key, shared through the place it is made in. */
+/**
+ * The plugin's kinds: the Venice model provider (one person's API key, shared through the place it is
+ * made in), and the switches of the tools that work over it.
+ */
 import { editor, type IdOf, obj, str } from "@earendil-works/pi-roam/v1";
 import { AttemptId } from "@earendil-works/pi-roam/v1/auth";
+import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { ModelProvider, type ProviderTypeId } from "@earendil-works/pi-roam/v1/providers";
 import { venicePlugin } from "./plugin.ts";
 
@@ -20,3 +24,10 @@ export const VeniceProvider = venicePlugin.thing("provider", {
 
 export type VeniceProviderId = IdOf<typeof VeniceProvider>;
 export const VeniceProviderId = str<VeniceProviderId>();
+
+/** In the order Settings shows them. */
+export const VENICE_TOOLS = ["search", "scrape"] as const;
+export const VENICE_TOOLS_NAME = "Venice tools";
+
+/** Pi Roam seeds one in Pi with every switch on; a place overrides or disables it. */
+export const VeniceTools = venicePlugin.thing("tools", toolSwitches(VENICE_TOOLS, VENICE_TOOLS_NAME));

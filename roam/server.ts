@@ -1,6 +1,7 @@
-/** The Venice provider kind on the server: sign-in with an API key, its models' definitions, and request auth. */
+/** The plugin's kinds on the server: the provider's sign-in, model definitions and request auth; the tools' switches. */
 import { defineFacet, invalid, type JsonValue, type PersonId } from "@earendil-works/pi-roam/v1";
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
+import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
 	DEFAULT_PROMPT_CACHE,
 	type ModelProviderInfo,
@@ -9,10 +10,18 @@ import {
 } from "@earendil-works/pi-roam/v1/providers";
 import { isModelType, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { CredentialFlows, saveSignInCredential } from "@earendil-works/pi-roam/v1/server/auth";
+import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { ModelDefinitions, setPromptCache, typedModelInfo } from "@earendil-works/pi-roam/v1/server/providers";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { Account, Login, modelsOf, SavedCatalog, serveAccount } from "./account.ts";
-import { VENICE_NAME, VENICE_PROVIDER_TYPE, VeniceProvider, type VeniceProviderId } from "./contract.ts";
+import {
+	VENICE_NAME,
+	VENICE_PROVIDER_TYPE,
+	VENICE_TOOLS,
+	VeniceProvider,
+	type VeniceProviderId,
+	VeniceTools,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { venicePlugin } from "./plugin.ts";
 
@@ -23,6 +32,8 @@ const PromptCacheSettings = venicePlugin.thingValue(VeniceProvider, "prompt-cach
 	schema: PromptCache,
 	empty: DEFAULT_PROMPT_CACHE,
 });
+
+const ToolSwitches = venicePlugin.thingValue(VeniceTools, "switches", switchesValue(VENICE_TOOLS));
 
 function refused(key: "keyInvalid" | "personOnly") {
 	return invalid("args", `venice: ${key}`, { message: messages.message(key) });
@@ -45,6 +56,7 @@ const own = (provider: ProviderId) => ({ provider: provider as string as VeniceP
 
 export default defineFacet((host, self) => {
 	serveAccount(host);
+	serveToolSwitches(host, VeniceTools, VENICE_TOOLS, ToolSwitches);
 
 	self.contribute(CredentialFlows, [
 		{

@@ -4,5 +4,5 @@
   "version": "0.1.0",
   "title": "Venice AI",
   "description": "Venice AI provider for Pi and Pi Roam",
-  "requires": ["pi.auth", "pi.harness", "pi.providers", "pi.secrets"]
+  "requires": ["pi.auth", "pi.harness", "pi.providers", "pi.secrets", "pi.transcript"]
 }

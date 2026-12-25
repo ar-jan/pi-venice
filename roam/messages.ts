@@ -11,5 +11,21 @@ export const messages = venicePlugin.messages({
 		personOnly: "Only a person can sign in to Venice.",
 		needsKey: "Venice needs an API key. Open the provider's Settings and sign in again.",
 		catalogFailed: "The Venice model list could not be loaded.",
+		noProvider: "These tools need a Venice AI model provider that this session may use.",
+		// The tools' Settings.
+		toolsTitle: "Venice tools",
+		toolsNote: "Agents use the nearest Venice AI provider's key. Venice bills every call to it.",
+		toolsHidden: "Disabled here: agents here and below get no Venice tools.",
+		toolSearch: "Search the web",
+		toolScrape: "Read web pages",
+		// A call's line in the transcript, while it runs and after.
+		cardSearching: (query: string) => `Searching the web for ${query}`,
+		cardSearched: (query: string) => `Searched the web for ${query}`,
+		cardSearchingNothing: "Searching the web",
+		cardSearchedNothing: "Searched the web",
+		cardReading: (url: string) => `Reading ${url}`,
+		cardRead: (url: string) => `Read ${url}`,
+		cardReadingNothing: "Reading a web page",
+		cardReadNothing: "Read a web page",
 	},
 });

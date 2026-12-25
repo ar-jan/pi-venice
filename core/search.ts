@@ -25,13 +25,14 @@ export interface VeniceSearchInput {
 	search_provider?: VeniceSearchProvider;
 }
 
-export interface VeniceSearchResultItem {
+/** A type alias, not an interface, so that TypeScript accepts it as a JSON value. */
+export type VeniceSearchResultItem = {
 	title: string;
 	url: string;
 	content: string;
 	/** Empty when Venice gives none. */
 	date: string;
-}
+};
 
 export interface VeniceSearchResponse {
 	query: string;

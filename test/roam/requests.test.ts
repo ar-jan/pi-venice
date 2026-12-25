@@ -10,7 +10,7 @@ import { OneThing } from "@earendil-works/pi-roam/v1/server";
 import { builtInPlugin, ids, ROOT_CONVERSATION, within } from "@earendil-works/pi-roam/v1/testing";
 import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { VeniceProviderId } from "../../roam/contract.ts";
-import { withoutKey } from "../../roam/requests.ts";
+import { withoutKey } from "../../roam/redact.ts";
 import { json, KEY, makeProvider, PNG, ready, type VeniceRequest, type World, world } from "./world.ts";
 
 function chatStream(cost: number): Response {

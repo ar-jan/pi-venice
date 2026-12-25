@@ -47,7 +47,8 @@ pi-roam plugin install git:github.com/ar-jan/pi-venice
 ```
 
 Then add **Venice AI** in a place's Settings with an API key. Chat models appear in the model picker; image and
-decision models work through Pi Roam's own model tools. See the [plugin's README](roam/README.md).
+decision models work through Pi Roam's own model tools. Agents also get web search and scraping, which start **on** and
+are billed per call; switch them off under **Venice tools**. See the [plugin's README](roam/README.md).
 
 It shares no configuration with Pi: keys, `models.json` settings and `VENICE_API_KEY` variables are not read, and key
 rotation, custom gateways and per-model `venice_parameters` are not available there.

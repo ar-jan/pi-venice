@@ -7,7 +7,7 @@ import type { InputOf } from "@earendil-works/pi-roam/v1";
 import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { type MakeState, ThingPart } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
-import type { VeniceProvider, VeniceProviderId } from "../../roam/contract.ts";
+import { VENICE_TOOLS, type VeniceProvider, type VeniceProviderId, VeniceTools } from "../../roam/contract.ts";
 import veniceWeb, { VeniceMake } from "../../roam/web.tsx";
 import { failModelLists, fakeVenice, lastKey, makeAs } from "./pages.node.ts";
 
@@ -68,5 +68,21 @@ describe("the Venice provider's pages", () => {
 		const page = await componentPage({ as: "admin", facets: WEB, expectErrors: "the refresh fails" });
 		await settings(page);
 		await page.screen.findByText("The Venice model list could not be loaded.");
+	});
+
+	it("switches one Venice tool off, both on at first", async () => {
+		await fakeVenice();
+		const page = await componentPage({ as: "admin", facets: WEB });
+		const tools = await page.make(VeniceTools, { name: "Venice tools", input: { disabled: [] } });
+		page.render(<ThingPart part="Settings" thing={tools} workspace={page.team} />);
+		const shown = () =>
+			[...document.querySelectorAll<HTMLElement>("[data-switch]")].map((row) => [
+				row.dataset.switch,
+				row.hasAttribute("data-checked"),
+			]);
+		const rows = (scrape: boolean) => [...VENICE_TOOLS, "manage"].map((name) => [name, name !== "scrape" || scrape]);
+		await waitFor(() => assert.deepEqual(shown(), rows(true)));
+		await page.user.click(document.querySelector<HTMLElement>('[data-switch="scrape"]')!);
+		await waitFor(() => assert.deepEqual(shown(), rows(false)));
 	});
 });

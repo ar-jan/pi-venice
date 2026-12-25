@@ -1,10 +1,12 @@
-/** The Venice provider's pages: signing in to make one, and its Settings. */
+/** The plugin's pages: signing in to make a provider, its Settings, the tools' switches and their transcript lines. */
 import { defineFacet, type InputOf, Translations } from "@earendil-works/pi-roam/v1";
 import { type AttemptId, flowOf } from "@earendil-works/pi-roam/v1/auth";
 import {
+	CheckRow,
 	ErrorLine,
 	type MakeProps,
 	NeurologyIcon,
+	PublicIcon,
 	RefreshIcon,
 	RowList,
 	type ThingSettingsProps,
@@ -15,10 +17,13 @@ import {
 	useMessageText,
 } from "@earendil-works/pi-roam/v1/web";
 import { SignInForm, SignInResume } from "@earendil-works/pi-roam/v1/web/auth";
+import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { ModelsRefreshedRow, ModelsRow, PromptCacheSettings } from "@earendil-works/pi-roam/v1/web/providers";
+import { toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
-import { VENICE_NAME, VeniceProvider } from "./contract.ts";
+import { VENICE_NAME, VENICE_TOOLS, VeniceProvider, VeniceTools } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { TOOL_CARDS } from "./tool-cards.ts";
 
 const FLOW = flowOf(VeniceProvider);
 
@@ -108,5 +113,18 @@ export default defineFacet((_host, self) => {
 		make: { component: VeniceMake },
 		settings: { component: VeniceSettings, read: SETTINGS_READ },
 	});
+	switchesPage(self, VeniceTools, {
+		title: messages.message("toolsTitle"),
+		icon: PublicIcon,
+		makeRow: CheckRow,
+		switches: VENICE_TOOLS,
+		note: messages.message("toolsNote"),
+		hiddenLine: messages.message("toolsHidden"),
+		labels: {
+			search: { label: messages.message("toolSearch") },
+			scrape: { label: messages.message("toolScrape") },
+		},
+	});
+	for (const { tool, card } of TOOL_CARDS) toolCard(self, tool, card);
 	self.contribute(Translations, messages.translations);
 });
