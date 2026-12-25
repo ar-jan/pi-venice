@@ -95,6 +95,8 @@ describe("Venice image adapter", () => {
 		const enhanced = await run({ enhance_prompt: true }, { "x-venice-enhanced-prompt": "a%20bright%20kite" });
 		assert.equal(enhanced.usage?.cost.total, 0.01);
 		assert.match(JSON.stringify(enhanced.output.slice(1)), /a bright kite.*image only/);
+		const enhancedNoHeader = await run({ enhance_prompt: true });
+		assert.match(JSON.stringify(enhancedNoHeader.output.slice(1)), /image only/);
 	});
 
 	it("handles malformed, non-JSON and content-flagged variants responses cleanly", async () => {

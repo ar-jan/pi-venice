@@ -154,16 +154,30 @@ describe("Venice image request", () => {
 		});
 		for (const [options, expected] of [
 			[{ transparent_background: true, format: "jpeg" }, /png or webp/],
+			[{ format: "gif" }, /format must be one of/],
+			[{ quality: "ultra" }, /quality must be one of/],
+			[{ variants: 0 }, /variants must be an integer between 1 and 4/],
+			[{ variants: 5 }, /variants must be an integer between 1 and 4/],
+			[{ variants: 1.5 }, /variants must be an integer between 1 and 4/],
+			[{ steps: 0 }, /steps must be an integer >= 1/],
+			[{ cfg_scale: 0 }, /cfg_scale must be a number greater than 0/],
+			[{ cfg_scale: 21 }, /cfg_scale must be a number greater than 0/],
+			[{ lora_strength: 101 }, /lora_strength must be an integer between 0 and 100/],
+			[{ seed: 1_000_000_000 }, /seed must be an integer between/],
+			[{ safe_mode: "false" }, /safe_mode must be a boolean/],
+			[{ style_preset: 123 }, /style_preset must be a string/],
+			[{ negative_prompt: "a".repeat(7501) }, /negative_prompt must be at most 7500/],
 			[{ style_references: [{ image }, { image }] }, /at most 1/],
 			[{ style_references: [{ image, strength: 0.5 }] }, /strength/],
+			[{ style_references: [{ image, strength: 0 }] }, /between 0\.1 and 1/],
 			[{ style_references: "not-an-array" }, /must be an array/],
 			[{ style_references: [{ image: "" }] }, /image string/],
 			[{ colour: "red" }, /Unknown Venice image option colour/],
 			[{ toString: 1 }, /Unknown/],
 		] as const) assert.throws(() => buildImageRequest(generator, text, venice(options)), expected);
 
-		for (const invalid of [{ width: 0 }, { height: -8 }]) {
-			assert.throws(() => buildImageRequest(plain, text, venice(invalid)), /multiples of 8/);
+		for (const invalid of [{ width: 0 }, { height: -8 }, { width: 4097 }]) {
+			assert.throws(() => buildImageRequest(plain, text, venice(invalid)), /between 1 and 4096/);
 		}
 
 		const cached = { ...generator, venice: { ...generator.venice!, features: undefined } };

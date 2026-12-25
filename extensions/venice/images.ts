@@ -121,27 +121,75 @@ export interface VeniceImageOptions {
 	embed_exif_metadata?: boolean;
 }
 
-/** Whether each option is shared with edits or limited to generation. */
-const VENICE_OPTIONS: Record<keyof VeniceImageOptions, "shared" | "generate"> = {
-	format: "shared",
-	quality: "shared",
-	transparent_background: "shared",
-	safe_mode: "shared",
-	enhance_prompt: "shared",
-	disable_prompt_optimization_thinking: "shared",
-	width: "generate",
-	height: "generate",
-	variants: "generate",
-	negative_prompt: "generate",
-	seed: "generate",
-	steps: "generate",
-	cfg_scale: "generate",
-	style_preset: "generate",
-	lora_strength: "generate",
-	style_references: "generate",
-	enable_web_search: "generate",
-	hide_watermark: "generate",
-	embed_exif_metadata: "generate",
+type OptionValidator = (value: unknown, name: string) => void;
+
+const isBoolean: OptionValidator = (value, name) => {
+	if (typeof value !== "boolean") throw new Error(`${name} must be a boolean`);
+};
+const isString: OptionValidator = (value, name) => {
+	if (typeof value !== "string") throw new Error(`${name} must be a string`);
+};
+const maxLengthString = (max: number): OptionValidator => (value, name) => {
+	if (typeof value !== "string") throw new Error(`${name} must be a string`);
+	if (Array.from(value).length > max) throw new Error(`${name} must be at most ${max} characters`);
+};
+const oneOf = (values: readonly string[]): OptionValidator => (value, name) => {
+	if (typeof value !== "string" || !values.includes(value)) {
+		throw new Error(`${name} must be one of ${values.join(", ")}`);
+	}
+};
+const integerIn = (min: number, max?: number): OptionValidator => (value, name) => {
+	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || (max !== undefined && value > max)) {
+		throw new Error(
+			max === undefined ? `${name} must be an integer >= ${min}` : `${name} must be an integer between ${min} and ${max}`,
+		);
+	}
+};
+const numberIn = (min: number, max: number, exclusiveMin = false): OptionValidator => (value, name) => {
+	const aboveMin = typeof value === "number" && (exclusiveMin ? value > min : value >= min);
+	if (typeof value !== "number" || !Number.isFinite(value) || !aboveMin || value > max) {
+		throw new Error(
+			exclusiveMin
+				? `${name} must be a number greater than ${min} and at most ${max}`
+				: `${name} must be a number between ${min} and ${max}`,
+		);
+	}
+};
+const checkStyleReferences: OptionValidator = (value) => {
+	if (!Array.isArray(value)) throw new Error("style_references must be an array");
+	for (const entry of value) {
+		if (!isPlainObject(entry) || !nonEmpty(entry.image)) {
+			throw new Error("Each style reference must include an image string");
+		}
+		if (entry.strength !== undefined) numberIn(0.1, 1)(entry.strength, "style_references[].strength");
+		const payload = entry.image.slice(entry.image.indexOf(",") + 1);
+		if (Buffer.byteLength(payload, "base64") >= MAX_STYLE_REFERENCE_BYTES) {
+			throw new Error("Each style reference must be under 8 MB");
+		}
+	}
+};
+
+/** Scope and basic value validation for every `metadata.venice` option. */
+const VENICE_OPTIONS: Record<keyof VeniceImageOptions, { scope: "shared" | "generate"; check: OptionValidator }> = {
+	format: { scope: "shared", check: oneOf(["webp", "png", "jpeg"]) },
+	quality: { scope: "shared", check: oneOf(["low", "medium", "high"]) },
+	transparent_background: { scope: "shared", check: isBoolean },
+	safe_mode: { scope: "shared", check: isBoolean },
+	enhance_prompt: { scope: "shared", check: isBoolean },
+	disable_prompt_optimization_thinking: { scope: "shared", check: isBoolean },
+	width: { scope: "generate", check: integerIn(1, 4096) },
+	height: { scope: "generate", check: integerIn(1, 4096) },
+	variants: { scope: "generate", check: integerIn(1, 4) },
+	negative_prompt: { scope: "generate", check: maxLengthString(7500) },
+	seed: { scope: "generate", check: integerIn(-999_999_999, 999_999_999) },
+	steps: { scope: "generate", check: integerIn(1) },
+	cfg_scale: { scope: "generate", check: numberIn(0, 20, true) },
+	style_preset: { scope: "generate", check: isString },
+	lora_strength: { scope: "generate", check: integerIn(0, 100) },
+	style_references: { scope: "generate", check: checkStyleReferences },
+	enable_web_search: { scope: "generate", check: isBoolean },
+	hide_watermark: { scope: "generate", check: isBoolean },
+	embed_exif_metadata: { scope: "generate", check: isBoolean },
 };
 
 type Lookup = (id: string) => VeniceImageModel | undefined;
@@ -296,30 +344,15 @@ function veniceOptions(model: VeniceImageModel, options: ImagesOptions): VeniceI
 	for (const [name, value] of Object.entries(raw)) {
 		if (value === undefined) continue;
 		if (!Object.hasOwn(VENICE_OPTIONS, name)) throw new Error(`Unknown Venice image option ${name}`);
-		if (edit && VENICE_OPTIONS[name as keyof VeniceImageOptions] !== "shared") {
-			throw new Error(`${name} is not available for edits`);
-		}
+		const rule = VENICE_OPTIONS[name as keyof VeniceImageOptions];
+		if (edit && rule.scope !== "shared") throw new Error(`${name} is not available for edits`);
+		rule.check(value, name);
+		if (name === "style_references" && (value as unknown[]).length === 0) continue;
 		opts[name] = value;
 	}
 	const validated = opts as VeniceImageOptions;
 	if (validated.transparent_background && validated.format === "jpeg") {
 		throw new Error("transparent_background requires png or webp");
-	}
-	if (validated.style_references !== undefined) {
-		if (!Array.isArray(validated.style_references)) throw new Error("style_references must be an array");
-		if (validated.style_references.length === 0) {
-			delete validated.style_references;
-		} else {
-			for (const entry of validated.style_references) {
-				if (!isPlainObject(entry) || !nonEmpty(entry.image)) {
-					throw new Error("Each style reference must include an image string");
-				}
-				const payload = entry.image.slice(entry.image.indexOf(",") + 1);
-				if (Buffer.byteLength(payload, "base64") >= MAX_STYLE_REFERENCE_BYTES) {
-					throw new Error("Each style reference must be under 8 MB");
-				}
-			}
-		}
 	}
 
 	const info = model.venice;
@@ -706,7 +739,7 @@ function appendResponseNotices(
 		result.output.push({ type: "text", text: `Enhanced prompt: ${cleanText(decodeHeader(enhanced))}` });
 	}
 	const hasStyleReferences = Array.isArray(sent.style_references) && sent.style_references.length > 0;
-	if (result.usage && (enhanced || sent.enable_web_search || hasStyleReferences)) {
+	if (result.usage && (enhanced || sent.enhance_prompt || sent.enable_web_search || hasStyleReferences)) {
 		result.output.push({
 			type: "text",
 			text: "The cost estimate covers the image only, not possible charges for prompt enhancement, web search or style references.",
