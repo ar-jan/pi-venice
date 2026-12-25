@@ -337,6 +337,11 @@ async function fetchModelList(
 /** Lists fetched beside the chat models. One that fails keeps its cached models. */
 export type OptionalCatalog = "decision" | "image" | "inpaint";
 
+/** The parts of pi-ai's refresh context this uses, so a host can also call it without one. */
+export type FetchModelsContext = Pick<RefreshModelsContext, "baseUrl" | "credential" | "signal"> & {
+	stored?: { readonly models: readonly AnyModel[] };
+};
+
 export interface FetchModelsOptions {
 	includeDecisions: boolean;
 	/** Extra request headers; null removes a default one. */
@@ -352,7 +357,7 @@ function belongsTo(model: AnyModel, type: OptionalCatalog): boolean {
 }
 
 export async function fetchVeniceModels(
-	{ baseUrl = BASE_URL, credential, signal, stored }: RefreshModelsContext,
+	{ baseUrl = BASE_URL, credential, signal, stored }: FetchModelsContext,
 	{ includeDecisions, headers: customHeaders, onFallback }: FetchModelsOptions,
 ): Promise<AnyModel[]> {
 	signal.throwIfAborted();

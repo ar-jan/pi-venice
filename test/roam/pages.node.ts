@@ -1,0 +1,32 @@
+/** What the page tests do in the test's own process: stand in for Venice, and read what it was asked. */
+import { BACKGROUND_CONTEXT as context, type PersonId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { AttemptId } from "@earendil-works/pi-roam/v1/auth";
+import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { caseServer } from "@earendil-works/pi-roam/v1/testing";
+import { VeniceProvider, type VeniceProviderId } from "../../roam/contract.ts";
+import { FakeVenice, json } from "./world.ts";
+
+let venice: FakeVenice | undefined;
+
+export async function fakeVenice(): Promise<void> {
+	venice ??= new FakeVenice();
+	venice.requests.length = 0;
+	venice.answer = () => undefined;
+}
+
+export async function failModelLists(): Promise<void> {
+	venice!.answer = ({ path }) => (path.startsWith("models") ? json({ error: "down" }, 503) : undefined);
+}
+
+export async function lastKey(): Promise<string | null | undefined> {
+	return venice!.last("models")?.key;
+}
+
+/** Makes the provider as `person`, who finished sign-in `attempt`, as the page's Make does. */
+export async function makeAs(person: PersonId, workspace: WorkspaceId, attempt: AttemptId): Promise<VeniceProviderId> {
+	const made = { workspace, name: "Venice", input: { attempt }, by: { kind: "person", person } } as const;
+	return caseServer().host.root(
+		async (ctx) => (await makeThing(await ctx.get(Things, {}), VeniceProvider, made, ctx)).thing,
+		context,
+	);
+}

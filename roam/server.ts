@@ -1,0 +1,127 @@
+/** The Venice provider kind on the server: sign-in with an API key, its models' definitions, and request auth. */
+import { defineFacet, invalid, type JsonValue, type PersonId } from "@earendil-works/pi-roam/v1";
+import { flowOf } from "@earendil-works/pi-roam/v1/auth";
+import {
+	DEFAULT_PROMPT_CACHE,
+	type ModelProviderInfo,
+	PromptCache,
+	type ProviderId,
+} from "@earendil-works/pi-roam/v1/providers";
+import { isModelType, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { CredentialFlows, saveSignInCredential } from "@earendil-works/pi-roam/v1/server/auth";
+import { ModelDefinitions, setPromptCache, typedModelInfo } from "@earendil-works/pi-roam/v1/server/providers";
+import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
+import { Account, Login, modelsOf, SavedCatalog, serveAccount } from "./account.ts";
+import { VENICE_NAME, VENICE_PROVIDER_TYPE, VeniceProvider, type VeniceProviderId } from "./contract.ts";
+import { messages } from "./messages.ts";
+import { venicePlugin } from "./plugin.ts";
+
+const FLOW = flowOf(VeniceProvider);
+
+const PromptCacheSettings = venicePlugin.thingValue(VeniceProvider, "prompt-cache", {
+	version: 1,
+	schema: PromptCache,
+	empty: DEFAULT_PROMPT_CACHE,
+});
+
+function refused(key: "keyInvalid" | "personOnly") {
+	return invalid("args", `venice: ${key}`, { message: messages.message(key) });
+}
+
+function personOf(by: { readonly kind: string; readonly person?: PersonId }): PersonId {
+	if (by.kind !== "person" || by.person === undefined) throw refused("personOnly");
+	return by.person;
+}
+
+/** What Secrets keeps: the key alone, sendable as a header. */
+function keyToStore(credential: unknown): { value: { key: string }; metadata: null } {
+	const key = (credential as { key: string }).key.trim();
+	if (!/^[\x21-\x7e]+$/.test(key)) throw refused("keyInvalid");
+	return { value: { key }, metadata: null };
+}
+
+/** `ModelDefinitions` calls this kind's entry for its own things only. */
+const own = (provider: ProviderId) => ({ provider: provider as string as VeniceProviderId });
+
+export default defineFacet((host, self) => {
+	serveAccount(host);
+
+	self.contribute(CredentialFlows, [
+		{
+			flow: FLOW,
+			methods: [{ method: "api_key", label: messages.message("apiKey") }],
+			failures: "own",
+			run: async (interaction) => ({
+				key: await interaction.prompt({ type: "secret", message: "Venice API key" }),
+			}),
+		},
+	]);
+
+	self.contribute(ModelDefinitions, [
+		{
+			kind: VeniceProvider.name,
+			definition: async (provider, model, ctx) => {
+				const models = modelsOf(await (await ctx.get(Account, own(provider))).definitions({}, ctx));
+				return models.find(({ id }) => id === model) as JsonValue | undefined;
+			},
+			// The saved list has every id once, so an image or decision model never shares one with a chat model.
+			typed: async (provider, ctx) =>
+				modelsOf(await (await ctx.get(Account, own(provider))).definitions({}, ctx)).flatMap((model) =>
+					isModelType(model, "chat") ? [] : [typedModelInfo(model)],
+				),
+		},
+	]);
+
+	thingServer(host, VeniceProvider, {
+		// Lets device policy restrict who makes one, as for the built-in providers.
+		policy: { restrict: {} },
+		values: [Login, SavedCatalog, PromptCacheSettings],
+		making: async ({ thing, input, by }, ctx) => {
+			const { token } = await saveSignInCredential(
+				{ person: personOf(by), attempt: input.attempt, flow: FLOW, thing, binding: "unbound" },
+				keyToStore,
+				ctx,
+			);
+			await Login.start(thing, { token }, ctx);
+		},
+		implement: ({ thing, caller, self: object }) => {
+			const account = object.get(Account, { provider: thing });
+			const login = Login.at(object, thing);
+			const promptCache = PromptCacheSettings.at(object, thing);
+			const secrets = object.get(Secrets, {});
+			return {
+				info: object.derive([account.signedIn, account.listed], ([signedIn, catalog]): ModelProviderInfo => ({
+					providerType: VENICE_PROVIDER_TYPE,
+					providerName: VENICE_NAME,
+					method: "api_key",
+					status: signedIn ? "signedIn" : "signInAgain",
+					catalog,
+				})),
+				models: object.list("models", account.rows).value,
+				modelsRefreshedAt: account.refreshedAt,
+				refreshModels: (_args, ctx) => account.refresh({}, ctx),
+				promptCache: promptCache.value,
+				setPromptCache: (change, ctx) => setPromptCache(promptCache, change, ctx),
+				authorize: async (_args, ctx) => ({
+					auth: { apiKey: await account.key({}, ctx) },
+					source: "Venice API key",
+				}),
+				signInAgain: async ({ attempt }, ctx) => {
+					const { token } = await saveSignInCredential(
+						{ person: personOf(caller), attempt, flow: FLOW, thing, binding: "unbound" },
+						keyToStore,
+						ctx,
+					);
+					let previous = "";
+					await login.update((now) => {
+						previous = now.token;
+						return { token };
+					}, ctx);
+					// One left behind goes when the account next starts.
+					if (previous !== "") await secrets.remove({ thing, token: previous }, ctx).catch(() => {});
+					return null;
+				},
+			};
+		},
+	});
+});

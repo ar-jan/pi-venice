@@ -1,6 +1,8 @@
 # pi-venice
 
-[Venice AI](https://venice.ai) provider for [Pi](https://github.com/earendil-works/pi).
+[Venice AI](https://venice.ai) provider for [Pi](https://github.com/earendil-works/pi) and Pi Roam.
+
+The rest of this page is about Pi. For Pi Roam, see [below](#pi-roam).
 
 ## Install
 
@@ -36,6 +38,20 @@ update), or run it headlessly from the shell:
 pi -p /venice-refresh-models
 ```
 
+## Pi Roam
+
+The same repository is a Pi Roam plugin (Pi Roam 1.12.0 or later):
+
+```bash
+pi-roam plugin install git:github.com/ar-jan/pi-venice
+```
+
+Then add **Venice AI** in a place's Settings with an API key. Chat models appear in the model picker; image and
+decision models work through Pi Roam's own model tools. See the [plugin's README](roam/README.md).
+
+It shares no configuration with Pi: keys, `models.json` settings and `VENICE_API_KEY` variables are not read, and key
+rotation, custom gateways and per-model `venice_parameters` are not available there.
+
 ## Docs
 
 - [Key rotation](docs/key-rotation.md) — fallback keys, HTTP 402 failover, and `/venice-key`
@@ -55,12 +71,13 @@ npm ci --ignore-scripts  # install development dependencies (Node 22.19.0+)
 npm test                 # unit and integration tests
 npm run typecheck        # tsc --noEmit
 npm run check            # both
+npm run check:roam       # the Pi Roam plugin: types, manifest and tests (Node 26.15.1+, and Chrome or Chromium)
 ```
 
 `core/` holds the code that talks to Venice: catalog, requests, key rotation, usage, images, search and
-scraping. It has no runtime dependency on Pi, so that a Pi Roam plugin can share it; Pi's functions are
+scraping. It has no runtime dependency on Pi, so that the Pi Roam plugin can share it; Pi's functions are
 passed in through `setHost()`. `extensions/venice/` holds what is specific to Pi: login, commands, tools
-and their rendering.
+and their rendering. `roam/` is the Pi Roam plugin.
 
 The integration tests use a local chat endpoint and mocked Venice responses, including when
 running tools through Pi's codemode sandbox. They require no Venice API key.
