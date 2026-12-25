@@ -146,18 +146,33 @@ describe("Venice image request", () => {
 			model: "painter", prompt: "a fox", format: "webp", return_binary: true,
 			transparent_background: true, enable_web_search: true, style_references: [{ image }],
 		});
+		const plain = model("image", { constraints: { widthHeightDivisor: 8, steps: { max: -1 } } });
+		assert.equal(plain.venice?.features?.maxSteps, undefined);
+		assert.equal(model("image", { constraints: { steps: { max: Number.NaN } } }).venice?.features?.maxSteps, undefined);
+		assert.deepEqual(buildImageRequest(plain, text, venice({ style_references: [] })).body, {
+			model: "painter", prompt: "a fox", format: "webp", return_binary: true,
+		});
 		for (const [options, expected] of [
 			[{ transparent_background: true, format: "jpeg" }, /png or webp/],
 			[{ style_references: [{ image }, { image }] }, /at most 1/],
 			[{ style_references: [{ image, strength: 0.5 }] }, /strength/],
+			[{ style_references: "not-an-array" }, /must be an array/],
+			[{ style_references: [{ image: "" }] }, /image string/],
 			[{ colour: "red" }, /Unknown Venice image option colour/],
 			[{ toString: 1 }, /Unknown/],
 		] as const) assert.throws(() => buildImageRequest(generator, text, venice(options)), expected);
 
+		for (const invalid of [{ width: 0 }, { height: -8 }]) {
+			assert.throws(() => buildImageRequest(plain, text, venice(invalid)), /multiples of 8/);
+		}
+
 		const cached = { ...generator, venice: { ...generator.venice!, features: undefined } };
 		assert.throws(() => buildImageRequest(cached, text, venice({ quality: "low" })), /venice-refresh-models/);
 		assert.doesNotThrow(() => buildImageRequest(cached, text, venice({ seed: 1 })));
-		assert.doesNotThrow(() => buildImageRequest({ ...generator, venice: undefined }, text, venice({ quality: "low" })));
+		const custom = { ...generator, venice: undefined };
+		assert.doesNotThrow(() => buildImageRequest(custom, text, venice({ quality: "low" })));
+		const huge = `data:image/png;base64,${"A".repeat(11 * 1024 * 1024)}`;
+		assert.throws(() => buildImageRequest(custom, text, venice({ style_references: [{ image: huge }] })), /under 8 MB/);
 	});
 
 	it("checks prompts, image counts and edit area before upload", () => {

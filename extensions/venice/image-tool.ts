@@ -9,10 +9,10 @@
  * Both are registered inactive (`defaultActive: false`); users opt in through `defaultTools`.
  */
 import { constants } from "node:fs";
-import { access, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { type ImageContent, type ImagesOptions, StringEnum } from "@earendil-works/pi-ai";
+import { type AssistantImages, type ImageContent, type ImagesOptions, StringEnum } from "@earendil-works/pi-ai";
 import {
 	detectSupportedImageMimeTypeFromFile,
 	type ModelRegistry,
@@ -22,8 +22,14 @@ import {
 import { getImageDimensions } from "@earendil-works/pi-tui";
 import { type Static, Type } from "typebox";
 import { renderAugmentCall } from "./augment.ts";
-import type { VeniceImageModel, VeniceImageOptions } from "./images.ts";
-import { VENICE_PROVIDER_ID } from "./wire.ts";
+import {
+	MAX_INPUT_IMAGE_BYTES,
+	MAX_PIXEL_GRID_SIDE,
+	MAX_STYLE_REFERENCE_BYTES,
+	type VeniceImageModel,
+	type VeniceImageOptions,
+} from "./images.ts";
+import { cleanText, VENICE_PROVIDER_ID } from "./wire.ts";
 
 export const VENICE_IMAGE_TOOL_NAME = "venice_image";
 export const VENICE_IMAGE_MODELS_TOOL_NAME = "venice_image_models";
@@ -31,13 +37,25 @@ export const VENICE_IMAGE_MODELS_TOOL_NAME = "venice_image_models";
 /** Venice's own default generator: private, fast and the cheapest. */
 export const DEFAULT_IMAGE_MODEL = "z-image-turbo";
 
-const MAX_INPUT_BYTES = 25 * 1024 * 1024;
-const MAX_STYLE_REFERENCE_BYTES = 8 * 1024 * 1024;
 /** Show full constraints instead of one line per model once a lookup is this narrow. */
 const DETAILED_MODELS = 5;
+const MAX_CALL_PROMPT_LENGTH = 120;
 
-const EXTENSIONS = { webp: ".webp", png: ".png", jpeg: ".jpg" } as const;
-type Format = keyof typeof EXTENSIONS;
+const FORMAT_EXTENSIONS = { webp: ".webp", png: ".png", jpeg: ".jpg" } as const;
+type Format = keyof typeof FORMAT_EXTENSIONS;
+
+const EXTENSION_FORMATS: Record<string, Format> = {
+	".webp": "webp",
+	".png": "png",
+	".jpg": "jpeg",
+	".jpeg": "jpeg",
+};
+
+const MIME_FORMATS: Record<string, Format> = {
+	"image/webp": "webp",
+	"image/png": "png",
+	"image/jpeg": "jpeg",
+};
 
 const VENICE_IMAGES_NAMESPACE: ToolNamespace = {
 	name: "venice_images",
@@ -50,6 +68,7 @@ function choice<const T extends string>(values: readonly T[], options?: { descri
 }
 
 export const veniceImageParamsSchema = Type.Object({
+	// Core
 	prompt: Type.String({ minLength: 1, description: "What to generate, or how to change the input images" }),
 	model: Type.Optional(
 		Type.String({ description: `Model ID from ${VENICE_IMAGE_MODELS_TOOL_NAME}. Default: ${DEFAULT_IMAGE_MODEL}; required with images` }),
@@ -60,6 +79,8 @@ export const veniceImageParamsSchema = Type.Object({
 	output_path: Type.Optional(
 		Type.String({ description: "New .webp, .png or .jpg file; never overwritten. Variants get -1, -2, ... Default: a temp file" }),
 	),
+
+	// Shared (generation and edits)
 	format: Type.Optional(choice(["webp", "png", "jpeg"], { description: "Default: from output_path, else webp" })),
 	aspect_ratio: Type.Optional(Type.String({ description: 'For example "16:9"' })),
 	resolution: Type.Optional(Type.String({ description: 'Tier such as "1K", "2K" or "4K", if the model has tiers' })),
@@ -70,6 +91,8 @@ export const veniceImageParamsSchema = Type.Object({
 	enhance_prompt: Type.Optional(Type.Boolean({ description: "Let Venice rewrite the prompt first (extra charge)" })),
 	disable_prompt_optimization_thinking: Type.Optional(Type.Boolean({ description: "Faster, on models that think first" })),
 	safe_mode: Type.Optional(Type.Boolean({ description: "Blur adult content. Default: the API key's setting" })),
+
+	// Generation only
 	width: Type.Optional(Type.Integer({ minimum: 1, maximum: 4096, description: "Generation only. Prefer aspect_ratio" })),
 	height: Type.Optional(Type.Integer({ minimum: 1, maximum: 4096, description: "Generation only" })),
 	variants: Type.Optional(Type.Integer({ minimum: 1, maximum: 4, description: "Generation only. Images to make, each charged" })),
@@ -143,8 +166,14 @@ function resolvePath(path: string, cwd: string): string {
 
 async function loadImage(path: string, cwd: string, maxBytes: number): Promise<ImageContent> {
 	const file = resolvePath(path, cwd);
-	const info = await stat(file).catch(() => undefined);
-	if (!info?.isFile()) throw new Error(`Image not found: ${file}`);
+	let info;
+	try {
+		info = await stat(file);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`Image not found: ${file}`);
+		throw new Error(`Cannot read image ${file}: ${errorMessage(error)}`);
+	}
+	if (!info.isFile()) throw new Error(`Not a file: ${file}`);
 	if (info.size >= maxBytes) throw new Error(`${file} must be under ${maxBytes / 1024 / 1024} MB`);
 	const mimeType = await detectSupportedImageMimeTypeFromFile(file);
 	if (!mimeType) throw new Error(`${file} is not a PNG, JPEG, WebP or GIF image`);
@@ -152,9 +181,7 @@ async function loadImage(path: string, cwd: string, maxBytes: number): Promise<I
 }
 
 function formatOf(path: string): Format | undefined {
-	const extension = extname(path).toLowerCase();
-	if (extension === ".jpeg") return "jpeg";
-	return (Object.keys(EXTENSIONS) as Format[]).find((format) => EXTENSIONS[format] === extension);
+	return EXTENSION_FORMATS[extname(path).toLowerCase()];
 }
 
 function numbered(path: string, index: number): string {
@@ -162,50 +189,84 @@ function numbered(path: string, index: number): string {
 	return join(dirname(path), `${basename(path, extension)}-${index + 1}${extension}`);
 }
 
-/** Settle every output problem that can be foreseen before paying for the image. */
-async function planOutput(params: VeniceImageInput, cwd: string): Promise<{ format: Format; paths?: string[] }> {
-	if (params.output_path === undefined) return { format: params.format ?? "webp" };
-	const path = resolvePath(params.output_path, cwd);
+/** Verify the nearest existing ancestor is a writable directory, without creating anything. */
+async function assertWritableAncestor(dir: string): Promise<void> {
+	let current = dir;
+	for (;;) {
+		try {
+			const info = await stat(current);
+			if (!info.isDirectory()) throw new Error(`${current} is not a directory`);
+			await access(current, constants.W_OK);
+			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			const parent = dirname(current);
+			if (parent === current) throw error;
+			current = parent;
+		}
+	}
+}
+
+/** Settle every output problem that can be foreseen before paying, without mutating the filesystem. */
+async function planOutput(
+	outputPath: string | undefined,
+	explicitFormat: Format | undefined,
+	variants: number | undefined,
+	cwd: string,
+): Promise<{ format: Format; paths?: string[] }> {
+	if (outputPath === undefined) return { format: explicitFormat ?? "webp" };
+	const path = resolvePath(outputPath, cwd);
 	const format = formatOf(path);
 	if (!format) throw new Error("output_path must end in .webp, .png, .jpg or .jpeg");
-	if (params.format && params.format !== format) throw new Error(`output_path ends in ${extname(path)} but format is ${params.format}`);
-	const count = params.variants ?? 1;
+	if (explicitFormat && explicitFormat !== format) {
+		throw new Error(`output_path ends in ${extname(path)} but format is ${explicitFormat}`);
+	}
+	await assertWritableAncestor(dirname(path));
+	const count = variants ?? 1;
 	const paths = count > 1 ? Array.from({ length: count }, (_, index) => numbered(path, index)) : [path];
 	for (const candidate of paths) {
-		const exists = await access(candidate).then(() => true, () => false);
-		if (exists) throw new Error(`${candidate} already exists; choose another output_path`);
+		try {
+			await lstat(candidate);
+			throw new Error(`${candidate} already exists; choose another output_path`);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
 	}
-	await mkdir(dirname(path), { recursive: true });
-	await access(dirname(path), constants.W_OK);
 	return { format, paths };
 }
 
-/** The image is already paid for: fall back to a temp file, and never throw. */
+/** The image is already paid for: create parent dirs on demand, fall back to a temp file, and never throw. */
 async function saveImage(
 	image: ImageContent,
-	path: string | undefined,
-	tempRoot: string,
-	notices: string[],
-): Promise<string | undefined> {
+	targetPath: string | undefined,
+	getTempDir: () => Promise<string>,
+	index: number,
+	total: number,
+): Promise<{ path?: string; notices: string[] }> {
 	const bytes = Buffer.from(image.data, "base64");
-	if (path) {
+	const actual = MIME_FORMATS[image.mimeType];
+	const notices: string[] = [];
+	if (targetPath) {
 		try {
-			await writeFile(path, bytes, { flag: "wx" });
-			const actual = image.mimeType.replace("image/", "");
-			if (formatOf(path) !== actual) notices.push(`${path} contains ${actual} data, which Venice returned instead.`);
-			return path;
+			await mkdir(dirname(targetPath), { recursive: true });
+			await writeFile(targetPath, bytes, { flag: "wx" });
+			if (formatOf(targetPath) !== (actual ?? image.mimeType)) {
+				notices.push(`${targetPath} contains ${actual ?? image.mimeType} data, which Venice returned instead.`);
+			}
+			return { path: targetPath, notices };
 		} catch (error) {
-			notices.push(`Could not save to ${path}: ${errorMessage(error)}`);
+			notices.push(`Could not save to ${targetPath}: ${errorMessage(error)}`);
 		}
 	}
 	try {
-		const dir = await mkdtemp(join(tempRoot, "pi-venice-image-"));
-		const file = join(dir, `image${EXTENSIONS[image.mimeType.replace("image/", "") as Format] ?? ""}`);
+		const dir = await getTempDir();
+		const suffix = total > 1 ? `-${index + 1}` : "";
+		const file = join(dir, `image${suffix}${actual ? FORMAT_EXTENSIONS[actual] : ""}`);
 		await writeFile(file, bytes);
-		return file;
+		return { path: file, notices };
 	} catch (error) {
 		notices.push(`Could not save a temp file: ${errorMessage(error)}`);
-		return undefined;
+		return { notices };
 	}
 }
 
@@ -213,18 +274,90 @@ async function saveImage(
 // venice_image
 // =============================================================================
 
-function findModel(registry: ModelRegistry, params: VeniceImageInput): VeniceImageModel {
-	if (!params.model && params.images?.length) {
+function findModel(registry: ModelRegistry, requestedModel: string | undefined, hasImages: boolean): VeniceImageModel {
+	const requested = requestedModel?.trim();
+	if (!requested && hasImages) {
 		throw new Error(`Editing needs a model; list them with ${VENICE_IMAGE_MODELS_TOOL_NAME} and operation "edit"`);
 	}
-	const id = params.model?.trim() || DEFAULT_IMAGE_MODEL;
+	const id = requested || DEFAULT_IMAGE_MODEL;
 	const models = imageModels(registry);
 	const model = models.find((candidate) => candidate.id === id);
 	if (model) return model;
 	if (!models.length) throw new Error("No Venice image models are cached; run /venice-refresh-models");
-	const similar = models.filter((candidate) => candidate.id.includes(id) || id.includes(candidate.id)).slice(0, 8);
-	const hint = similar.length ? `Similar: ${similar.map((candidate) => candidate.id).join(", ")}` : `See ${VENICE_IMAGE_MODELS_TOOL_NAME}`;
+	const needle = id.toLowerCase();
+	const similar = models
+		.filter((candidate) => {
+			const lower = candidate.id.toLowerCase();
+			return lower.includes(needle) || needle.includes(lower);
+		})
+		.slice(0, 8);
+	const hint = similar.length
+		? `Similar: ${similar.map((candidate) => candidate.id).join(", ")}`
+		: `See ${VENICE_IMAGE_MODELS_TOOL_NAME}`;
 	throw new Error(`Unknown Venice image model ${id}. ${hint}`);
+}
+
+async function loadStyleReferences(
+	references: NonNullable<VeniceImageInput["style_references"]>,
+	cwd: string,
+): Promise<NonNullable<VeniceImageOptions["style_references"]>> {
+	return Promise.all(
+		references.map(async ({ path, strength }) => {
+			const { mimeType, data } = await loadImage(path, cwd, MAX_STYLE_REFERENCE_BYTES);
+			return { image: `data:${mimeType};base64,${data}`, ...(strength === undefined ? {} : { strength }) };
+		}),
+	);
+}
+
+async function formatImageResult(
+	model: VeniceImageModel,
+	result: AssistantImages,
+	paths: string[] | undefined,
+	tempRoot: string,
+	details: VeniceImageDetails,
+) {
+	const images = result.output.filter((block) => block.type === "image");
+	const notices = result.output.flatMap((block) => (block.type === "text" ? [block.text] : []));
+	const structuredImages: VeniceImageOutput["images"] = [];
+	const content: (ImageContent | { type: "text"; text: string })[] = [];
+
+	let tempDirPromise: Promise<string> | undefined;
+	const getTempDir = () => (tempDirPromise ??= mkdtemp(join(tempRoot, "pi-venice-image-")));
+
+	for (const [index, image] of images.entries()) {
+		const saved = await saveImage(image, paths?.[index], getTempDir, index, images.length);
+		notices.push(...saved.notices);
+		const dimensions = getImageDimensions(image.data, image.mimeType);
+		structuredImages.push({
+			...(saved.path ? { path: saved.path } : {}),
+			mime_type: image.mimeType,
+			...(dimensions ? { width: dimensions.widthPx, height: dimensions.heightPx } : {}),
+		});
+		const location = saved.path ? `Saved to ${saved.path}` : "Not saved";
+		const meta = dimensions ? `${image.mimeType}, ${dimensions.widthPx}x${dimensions.heightPx}` : image.mimeType;
+		content.push({ type: "text", text: `${location} (${meta})` }, image);
+	}
+
+	const cost = result.usage?.cost.total;
+	const structuredContent: VeniceImageOutput = {
+		model: model.id,
+		images: structuredImages,
+		notices,
+		...(cost !== undefined ? { estimated_cost_usd: cost } : {}),
+	};
+	content.push({
+		type: "text",
+		text: [`Model: ${model.id}. Estimated cost: ${cost === undefined ? "unknown" : dollars(cost)}.`, ...notices].join("\n"),
+	});
+	details.paths = structuredImages.flatMap(({ path }) => (path ? [path] : []));
+	return { content, structuredContent, details, ...(result.usage ? { usage: result.usage } : {}) };
+}
+
+function truncateCallPrompt(prompt: string): string {
+	const cleaned = cleanText(prompt).replace(/\s+/g, " ").trim();
+	const chars = Array.from(cleaned);
+	if (chars.length <= MAX_CALL_PROMPT_LENGTH) return cleaned;
+	return `${chars.slice(0, MAX_CALL_PROMPT_LENGTH - 3).join("")}...`;
 }
 
 export function createVeniceImageTool(
@@ -249,19 +382,29 @@ export function createVeniceImageTool(
 		outputSchema: veniceImageOutputSchema,
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
-			const model = findModel(ctx.modelRegistry, params);
 			const {
-				prompt, model: _model, images: inputs = [], output_path: _path, format: _format,
-				aspect_ratio: aspectRatio, resolution: size, style_references: references, ...rest
+				prompt,
+				model: requestedModel,
+				images: imagePaths = [],
+				output_path: outputPath,
+				format: requestedFormat,
+				aspect_ratio: aspectRatio,
+				resolution: size,
+				style_references: styleRefs = [],
+				...veniceRest
 			} = params;
-			// Load inputs first so that a missing file does not leave an empty output directory behind.
-			const input = await Promise.all(inputs.map((path) => loadImage(path, ctx.cwd, MAX_INPUT_BYTES)));
-			const styles = await Promise.all((references ?? []).map(async ({ path, strength }) => {
-				const { mimeType, data } = await loadImage(path, ctx.cwd, MAX_STYLE_REFERENCE_BYTES);
-				return { image: `data:${mimeType};base64,${data}`, ...(strength === undefined ? {} : { strength }) };
-			}));
-			const { format, paths } = await planOutput(params, ctx.cwd);
-			const venice: VeniceImageOptions = { ...rest, format, ...(styles.length ? { style_references: styles } : {}) };
+			if (!prompt.trim()) throw new Error("A text prompt is required");
+
+			const model = findModel(ctx.modelRegistry, requestedModel, imagePaths.length > 0);
+			const { format, paths } = await planOutput(outputPath, requestedFormat, veniceRest.variants, ctx.cwd);
+			const inputImages = await Promise.all(imagePaths.map((path) => loadImage(path, ctx.cwd, MAX_INPUT_IMAGE_BYTES)));
+			const styleReferences = await loadStyleReferences(styleRefs, ctx.cwd);
+
+			const venice: VeniceImageOptions = {
+				...veniceRest,
+				format,
+				...(styleReferences.length ? { style_references: styleReferences } : {}),
+			};
 			const options: ImagesOptions = {
 				signal,
 				metadata: { venice },
@@ -270,49 +413,49 @@ export function createVeniceImageTool(
 			};
 
 			onUpdate?.({
-				content: [{ type: "text", text: `${input.length ? "Editing" : "Generating"} with ${model.id}...` }],
+				content: [{ type: "text", text: `${inputImages.length ? "Editing" : "Generating"} with ${model.id}...` }],
 				details: { model: model.id },
 			});
-			const result = await ctx.modelRegistry.generateImages(model, { input: [...input, { type: "text", text: prompt }] }, options);
+			const result = await ctx.modelRegistry.generateImages(
+				model,
+				{ input: [...inputImages, { type: "text", text: prompt }] },
+				options,
+			);
 			const details: VeniceImageDetails = {
 				model: model.id,
 				...(result.responseId ? { responseId: result.responseId } : {}),
 			};
-			const usage = result.usage ? { usage: result.usage } : {};
 			if (result.stopReason !== "stop") {
 				// Return instead of throwing: a rejected request can still be billed.
-				return { content: [{ type: "text", text: result.errorMessage ?? "Venice image failed" }], details, isError: true, ...usage };
+				return {
+					content: [{ type: "text", text: result.errorMessage ?? "Venice image failed" }],
+					details,
+					isError: true,
+					...(result.usage ? { usage: result.usage } : {}),
+				};
 			}
-
-			const images = result.output.filter((block) => block.type === "image");
-			const notices = result.output.flatMap((block) => (block.type === "text" ? [block.text] : []));
-			const structuredContent: VeniceImageOutput = { model: model.id, images: [], notices };
-			const content: (ImageContent | { type: "text"; text: string })[] = [];
-			for (const [index, image] of images.entries()) {
-				const path = await saveImage(image, paths?.[index], tempRoot, notices);
-				const dimensions = getImageDimensions(image.data, image.mimeType);
-				structuredContent.images.push({
-					...(path ? { path } : {}),
-					mime_type: image.mimeType,
-					...(dimensions ? { width: dimensions.widthPx, height: dimensions.heightPx } : {}),
-				});
-				const shape = dimensions ? `, ${dimensions.widthPx}x${dimensions.heightPx}` : "";
-				content.push({ type: "text", text: `${path ? `Saved to ${path}` : "Not saved"} (${image.mimeType}${shape})` }, image);
-			}
-			const cost = result.usage?.cost.total;
-			if (cost !== undefined) structuredContent.estimated_cost_usd = cost;
-			content.push({
-				type: "text",
-				text: [`Model: ${model.id}. Estimated cost: ${cost === undefined ? "unknown" : dollars(cost)}.`, ...notices].join("\n"),
-			});
-			details.paths = structuredContent.images.flatMap(({ path }) => (path ? [path] : []));
-			return { content, structuredContent, details, ...usage };
+			return formatImageResult(model, result, paths, tempRoot, details);
 		},
 
 		renderCall(args, theme, context) {
-			const model = args?.model || (args?.images?.length ? "" : DEFAULT_IMAGE_MODEL);
-			const extras = [model, args?.resolution, args?.quality, args?.variants && args.variants > 1 ? `x${args.variants}` : ""];
-			const target = args?.prompt ? `${args.prompt} (${extras.filter(Boolean).join(", ")})` : undefined;
+			if (typeof args?.prompt !== "string" || !args.prompt.trim()) {
+				return renderAugmentCall(VENICE_IMAGE_TOOL_NAME, undefined, theme, context);
+			}
+			const hasImages = Array.isArray(args.images) && args.images.length > 0;
+			const model =
+				typeof args.model === "string" && args.model.trim()
+					? args.model.trim()
+					: hasImages
+						? ""
+						: DEFAULT_IMAGE_MODEL;
+			const meta = [
+				model,
+				typeof args.resolution === "string" ? args.resolution : "",
+				typeof args.quality === "string" ? args.quality : "",
+				typeof args.variants === "number" && args.variants > 1 ? `x${args.variants}` : "",
+			].filter(Boolean);
+			const preview = truncateCallPrompt(args.prompt);
+			const target = meta.length ? `${preview} (${meta.join(", ")})` : preview;
 			return renderAugmentCall(VENICE_IMAGE_TOOL_NAME, target, theme, context);
 		},
 	};
@@ -342,26 +485,36 @@ export const veniceImageModelsOutputSchema = Type.Object({
 
 function featureNames({ venice }: VeniceImageModel): string[] {
 	const features = venice?.features;
-	return [
-		...(features?.qualities ? ["quality"] : []),
-		...(features?.transparentBackground ? ["transparent"] : []),
-		...(features?.styleReferences ? ["styles"] : []),
-		...(features?.webSearch ? ["web"] : []),
-	];
+	if (!features) return [];
+	const names: string[] = [];
+	if (features.qualities) names.push("quality");
+	if (features.transparentBackground) names.push("transparent");
+	if (features.styleReferences) names.push("styles");
+	if (features.webSearch) names.push("web");
+	return names;
 }
 
 function priceSummary({ venice }: VeniceImageModel): string {
 	const { flat, byResolution, byQuality } = venice?.pricing ?? {};
 	if (!byResolution) return flat === undefined ? "price unknown" : dollars(flat);
-	return Object.entries(byResolution).map(([tier, usd]) => {
-		const all = Object.values(byQuality?.[tier] ?? {});
-		const low = Math.min(...all);
-		return `${tier} ${all.length && low < usd ? `${dollars(low)}-` : ""}${dollars(usd)}`;
-	}).join(", ");
+	return Object.entries(byResolution)
+		.map(([tier, defaultUsd]) => {
+			const qualityPrices = Object.values(byQuality?.[tier] ?? {});
+			const minUsd = qualityPrices.length ? Math.min(...qualityPrices) : defaultUsd;
+			const range = minUsd < defaultUsd ? `${dollars(minUsd)}-${dollars(defaultUsd)}` : dollars(defaultUsd);
+			return `${tier} ${range}`;
+		})
+		.join(", ");
 }
 
 function summaryLine(model: VeniceImageModel): string {
 	return [model.id, model.name, priceSummary(model), featureNames(model).join(" ")].filter(Boolean).join(" | ");
+}
+
+function formatQualityPrices(prices: Record<string, number>): string {
+	return Object.entries(prices)
+		.map(([quality, usd]) => `${quality} ${dollars(usd)}`)
+		.join(", ");
 }
 
 function detailLines(model: VeniceImageModel): string[] {
@@ -369,19 +522,25 @@ function detailLines(model: VeniceImageModel): string[] {
 	if (!info) return [];
 	const { features, pricing } = info;
 	const lines: string[] = [];
-	if (info.aspectRatios) lines.push(`aspect_ratio: ${info.aspectRatios.join(", ")}`);
-	else if (info.widthHeightDivisor) lines.push(`any aspect_ratio, or width/height up to 1280 in multiples of ${info.widthHeightDivisor}`);
+	if (info.aspectRatios) {
+		lines.push(`aspect_ratio: ${info.aspectRatios.join(", ")}`);
+	} else if (info.widthHeightDivisor) {
+		lines.push(`any aspect_ratio, or width/height up to ${MAX_PIXEL_GRID_SIDE} in multiples of ${info.widthHeightDivisor}`);
+	}
 	if (info.singleImageAspectRatio === false) lines.push("aspect_ratio only with several images");
-	if (info.resolutions?.length) lines.push(`resolution: ${info.resolutions.join(", ")} (default ${info.defaultResolution ?? "unknown"})`);
+	if (info.resolutions?.length) {
+		lines.push(`resolution: ${info.resolutions.join(", ")} (default ${info.defaultResolution ?? "unknown"})`);
+	}
 	if (features?.qualities) {
 		lines.push(`quality: ${features.qualities.join(", ")} (default ${info.defaultQuality ?? "unknown"})`);
 		for (const [tier, prices] of Object.entries(pricing.byQuality ?? {})) {
-			lines.push(`${tier} price: ${Object.entries(prices).map(([quality, usd]) => `${quality} ${dollars(usd)}`).join(", ")}`);
+			lines.push(`${tier} price: ${formatQualityPrices(prices)}`);
 		}
 	}
 	if (features?.maxSteps) lines.push(`steps: up to ${features.maxSteps}`);
 	if (features?.styleReferences) {
-		lines.push(`style_references: up to ${features.styleReferences.max}${features.styleReferences.strength ? "" : ", no strength"}`);
+		const strengthNote = features.styleReferences.strength ? "" : ", no strength";
+		lines.push(`style_references: up to ${features.styleReferences.max}${strengthNote}`);
 	}
 	const inputs = model.inputLimits?.images?.maxPerRequest;
 	if (inputs) lines.push(`images: up to ${inputs}`);
@@ -437,8 +596,10 @@ export function createVeniceImageModelsTool(): ToolDefinition<typeof veniceImage
 		},
 
 		renderCall(args, theme, context) {
-			const target = [args?.operation, args?.query].filter(Boolean).join(" ") || "all";
-			return renderAugmentCall(VENICE_IMAGE_MODELS_TOOL_NAME, target, theme, context);
+			const parts = [args?.operation, args?.query].filter(
+				(part): part is string => typeof part === "string" && part.trim().length > 0,
+			);
+			return renderAugmentCall(VENICE_IMAGE_MODELS_TOOL_NAME, parts.join(" ") || "all", theme, context);
 		},
 	};
 }

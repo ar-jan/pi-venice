@@ -19,8 +19,11 @@ import { cleanText, isPlainObject, parseVeniceError, singleLine } from "./wire.t
 export const GENERATE_API = "venice-image-generate";
 export const EDIT_API = "venice-image-edit";
 
+export const MAX_INPUT_IMAGE_BYTES = 25 * 1024 * 1024;
+export const MAX_STYLE_REFERENCE_BYTES = 8 * 1024 * 1024;
+export const MAX_PIXEL_GRID_SIDE = 1280;
+
 const MULTI_EDIT_MAX_BYTES = 32 * 1024 * 1024;
-const STYLE_REFERENCE_MAX_BYTES = 8 * 1024 * 1024;
 const MULTI_EDIT_TOO_LARGE = "Multi-edit requests must be under 32 MiB, including base64 data";
 
 interface Price {
@@ -118,27 +121,27 @@ export interface VeniceImageOptions {
 	embed_exif_metadata?: boolean;
 }
 
-/** Whether each option also applies to edits. */
-const VENICE_OPTIONS: Record<keyof VeniceImageOptions, boolean> = {
-	format: true,
-	quality: true,
-	transparent_background: true,
-	safe_mode: true,
-	enhance_prompt: true,
-	disable_prompt_optimization_thinking: true,
-	width: false,
-	height: false,
-	variants: false,
-	negative_prompt: false,
-	seed: false,
-	steps: false,
-	cfg_scale: false,
-	style_preset: false,
-	lora_strength: false,
-	style_references: false,
-	enable_web_search: false,
-	hide_watermark: false,
-	embed_exif_metadata: false,
+/** Whether each option is shared with edits or limited to generation. */
+const VENICE_OPTIONS: Record<keyof VeniceImageOptions, "shared" | "generate"> = {
+	format: "shared",
+	quality: "shared",
+	transparent_background: "shared",
+	safe_mode: "shared",
+	enhance_prompt: "shared",
+	disable_prompt_optimization_thinking: "shared",
+	width: "generate",
+	height: "generate",
+	variants: "generate",
+	negative_prompt: "generate",
+	seed: "generate",
+	steps: "generate",
+	cfg_scale: "generate",
+	style_preset: "generate",
+	lora_strength: "generate",
+	style_references: "generate",
+	enable_web_search: "generate",
+	hide_watermark: "generate",
+	embed_exif_metadata: "generate",
 };
 
 type Lookup = (id: string) => VeniceImageModel | undefined;
@@ -149,6 +152,10 @@ type Lookup = (id: string) => VeniceImageModel | undefined;
 
 function positiveInteger(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function nonNegativeInteger(value: unknown): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function nonEmpty(value: unknown): value is string {
@@ -181,13 +188,15 @@ export function imageFields(spec: VeniceImageSpec, edit: boolean) {
 		const quality = nonEmpty(c.defaultQuality) ? p.quality?.[tier]?.[c.defaultQuality] : undefined;
 		const usd = price(quality) ?? price(p.resolutions?.[tier]);
 		if (usd !== undefined) (pricing.byResolution ??= {})[tier] = usd;
+		const tierQualities: Record<string, number> = {};
 		for (const [name, value] of Object.entries(p.quality?.[tier] ?? {})) {
 			const amount = price(value);
-			if (amount !== undefined) ((pricing.byQuality ??= {})[tier] ??= {})[name] = amount;
+			if (amount !== undefined) tierQualities[name] = amount;
 		}
+		if (Object.keys(tierQualities).length) (pricing.byQuality ??= {})[tier] = tierQualities;
 	}
 	const extra = price(p.inputImages?.additional);
-	if (p.inputImages && extra !== undefined && Number.isSafeInteger(p.inputImages.included) && p.inputImages.included >= 0) {
+	if (p.inputImages && extra !== undefined && nonNegativeInteger(p.inputImages.included)) {
 		pricing.inputImages = { included: p.inputImages.included, additional: extra };
 	}
 
@@ -196,7 +205,7 @@ export function imageFields(spec: VeniceImageSpec, edit: boolean) {
 	if (qualities) features.qualities = qualities;
 	if (c.supportsTransparentBackground === true) features.transparentBackground = true;
 	if (spec.supportsWebSearch === true) features.webSearch = true;
-	if (typeof c.steps?.max === "number") features.maxSteps = c.steps.max;
+	if (nonNegativeInteger(c.steps?.max)) features.maxSteps = c.steps.max;
 	if (positiveInteger(c.maxStyleReferences)) {
 		features.styleReferences = { max: c.maxStyleReferences, strength: c.supportsStyleReferenceStrength !== false };
 	}
@@ -225,7 +234,7 @@ function inputImage({ data, mimeType }: ImageContent): string {
 	if (typeof data !== "string" || !data || !/^image\/(png|jpeg|webp|gif)$/.test(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
 		throw new Error("Expected a base64 PNG, JPEG, WebP or GIF input image");
 	}
-	if (Buffer.byteLength(data, "base64") >= 25 * 1024 * 1024) throw new Error("Each edit image must be under 25 MB");
+	if (Buffer.byteLength(data, "base64") >= MAX_INPUT_IMAGE_BYTES) throw new Error("Each edit image must be under 25 MB");
 	const dimensions = getImageDimensions(data, mimeType);
 	if (dimensions) {
 		const pixels = dimensions.widthPx * dimensions.heightPx;
@@ -239,7 +248,7 @@ function inputImage({ data, mimeType }: ImageContent): string {
 /** Pixel-sized generators accept at most 1280 on either side and require multiples of their divisor. */
 function pixels(ratio: string, divisor: number) {
 	const [w, h] = ratio.split(":").map(Number);
-	const long = Math.floor((w === h ? 1024 : 1280) / divisor) * divisor;
+	const long = Math.floor((w === h ? 1024 : MAX_PIXEL_GRID_SIDE) / divisor) * divisor;
 	const short = Math.round((long * (Math.min(w, h) / Math.max(w, h))) / divisor) * divisor;
 	if (!short) throw new Error(`Cannot render aspectRatio ${ratio} on this pixel grid`);
 	return w > h ? { width: long, height: short } : { width: short, height: long };
@@ -282,44 +291,77 @@ function veniceOptions(model: VeniceImageModel, options: ImagesOptions): VeniceI
 	const raw = options.metadata?.venice;
 	if (raw === undefined) return {};
 	if (!isPlainObject(raw)) throw new Error("metadata.venice must be an object");
-	const given = Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== undefined));
 	const edit = model.api === EDIT_API;
-	for (const name of Object.keys(given)) {
+	const opts: Record<string, unknown> = {};
+	for (const [name, value] of Object.entries(raw)) {
+		if (value === undefined) continue;
 		if (!Object.hasOwn(VENICE_OPTIONS, name)) throw new Error(`Unknown Venice image option ${name}`);
-		if (edit && !VENICE_OPTIONS[name as keyof VeniceImageOptions]) throw new Error(`${name} is not available for edits`);
+		if (edit && VENICE_OPTIONS[name as keyof VeniceImageOptions] !== "shared") {
+			throw new Error(`${name} is not available for edits`);
+		}
+		opts[name] = value;
 	}
-	const o = given as VeniceImageOptions;
-	if (o.transparent_background && o.format === "jpeg") throw new Error("transparent_background requires png or webp");
-
-	const info = model.venice;
-	if (!info) return o; // A models.json entry has no metadata to check against.
-	const needsFeatures = o.quality !== undefined || o.transparent_background || o.enable_web_search ||
-		o.steps !== undefined || o.style_references?.length;
-	if (!needsFeatures) return o;
-	const features = info.features;
-	if (!features) throw new Error("The cached model catalog predates this option; run /venice-refresh-models");
-	if (o.quality !== undefined && !features.qualities?.includes(o.quality)) {
-		throw new Error(`${model.id} does not support quality ${o.quality}; ${features.qualities?.join(", ") ?? "omit quality"}`);
+	const validated = opts as VeniceImageOptions;
+	if (validated.transparent_background && validated.format === "jpeg") {
+		throw new Error("transparent_background requires png or webp");
 	}
-	if (o.transparent_background && !features.transparentBackground) {
-		throw new Error(`${model.id} does not support transparent_background`);
-	}
-	if (o.enable_web_search && !features.webSearch) throw new Error(`${model.id} does not support enable_web_search`);
-	if (o.steps !== undefined && features.maxSteps !== undefined && o.steps > features.maxSteps) {
-		throw new Error(features.maxSteps ? `${model.id} accepts at most ${features.maxSteps} steps` : `${model.id} does not support steps`);
-	}
-	if (o.style_references?.length) {
-		const support = features.styleReferences;
-		if (!support) throw new Error(`${model.id} does not support style_references`);
-		if (o.style_references.length > support.max) throw new Error(`${model.id} accepts at most ${support.max} style_references`);
-		for (const { image, strength } of o.style_references) {
-			if (strength !== undefined && !support.strength) throw new Error(`${model.id} does not support style reference strength`);
-			if (Buffer.byteLength(image.slice(image.indexOf(",") + 1), "base64") >= STYLE_REFERENCE_MAX_BYTES) {
-				throw new Error("Each style reference must be under 8 MB");
+	if (validated.style_references !== undefined) {
+		if (!Array.isArray(validated.style_references)) throw new Error("style_references must be an array");
+		if (validated.style_references.length === 0) {
+			delete validated.style_references;
+		} else {
+			for (const entry of validated.style_references) {
+				if (!isPlainObject(entry) || !nonEmpty(entry.image)) {
+					throw new Error("Each style reference must include an image string");
+				}
+				const payload = entry.image.slice(entry.image.indexOf(",") + 1);
+				if (Buffer.byteLength(payload, "base64") >= MAX_STYLE_REFERENCE_BYTES) {
+					throw new Error("Each style reference must be under 8 MB");
+				}
 			}
 		}
 	}
-	return o;
+
+	const info = model.venice;
+	if (!info) return validated; // A models.json entry has no metadata to check against.
+	const needsFeatures =
+		validated.quality !== undefined ||
+		validated.transparent_background ||
+		validated.enable_web_search ||
+		validated.steps !== undefined ||
+		validated.style_references?.length;
+	if (!needsFeatures) return validated;
+	const features = info.features;
+	if (!features) throw new Error("The cached model catalog predates this option; run /venice-refresh-models");
+	if (validated.quality !== undefined && !features.qualities?.includes(validated.quality)) {
+		throw new Error(
+			`${model.id} does not support quality ${validated.quality}; ${features.qualities?.join(", ") ?? "omit quality"}`,
+		);
+	}
+	if (validated.transparent_background && !features.transparentBackground) {
+		throw new Error(`${model.id} does not support transparent_background`);
+	}
+	if (validated.enable_web_search && !features.webSearch) {
+		throw new Error(`${model.id} does not support enable_web_search`);
+	}
+	if (validated.steps !== undefined && features.maxSteps !== undefined && validated.steps > features.maxSteps) {
+		throw new Error(
+			features.maxSteps ? `${model.id} accepts at most ${features.maxSteps} steps` : `${model.id} does not support steps`,
+		);
+	}
+	if (validated.style_references?.length) {
+		const support = features.styleReferences;
+		if (!support) throw new Error(`${model.id} does not support style_references`);
+		if (validated.style_references.length > support.max) {
+			throw new Error(`${model.id} accepts at most ${support.max} style_references`);
+		}
+		for (const { strength } of validated.style_references) {
+			if (strength !== undefined && !support.strength) {
+				throw new Error(`${model.id} does not support style reference strength`);
+			}
+		}
+	}
+	return validated;
 }
 
 /** Explicit dimensions: exact on pixel-sized models, a ratio and tier hint on the others. */
@@ -328,8 +370,8 @@ function checkDimensions(model: VeniceImageModel, { width, height }: VeniceImage
 	if (!divisor || (width === undefined && height === undefined)) return;
 	if (aspectRatio !== undefined) throw new Error("Use either aspectRatio or width and height, not both");
 	for (const side of [width, height]) {
-		if (side !== undefined && (side > 1280 || side % divisor !== 0)) {
-			throw new Error(`${model.id} needs width and height up to 1280 in multiples of ${divisor}`);
+		if (side !== undefined && (side <= 0 || side > MAX_PIXEL_GRID_SIDE || side % divisor !== 0)) {
+			throw new Error(`${model.id} needs width and height up to ${MAX_PIXEL_GRID_SIDE} in multiples of ${divisor}`);
 		}
 	}
 }
@@ -565,6 +607,8 @@ function isValidWebp(bytes: Buffer): boolean {
 	return hasImageData;
 }
 
+const IMAGE_TYPES = ["image/webp", "image/png", "image/jpeg"] as const;
+
 function isValidImage(bytes: Buffer, mimeType: (typeof IMAGE_TYPES)[number]): boolean {
 	if (mimeType === "image/png") return isValidPng(bytes);
 	if (mimeType === "image/jpeg") return isValidJpeg(bytes);
@@ -600,8 +644,6 @@ async function imageErrorDetail(response: Response, result: AssistantImages, usa
 	return details.join("; ");
 }
 
-const IMAGE_TYPES = ["image/webp", "image/png", "image/jpeg"] as const;
-
 /** Images from a `variants` response. Entries carry no media type, so recognize it from the bytes. */
 function variantImages(body: unknown): ImageContent[] {
 	const entries = isPlainObject(body) && Array.isArray(body.images) ? body.images : [];
@@ -621,6 +663,66 @@ function decodeHeader(value: string): string {
 	}
 }
 
+function resolveServedModel(
+	headers: Headers,
+	model: VeniceImageModel,
+	lookup: Lookup,
+): { served: string; priced: VeniceImageModel | undefined } {
+	// A scheduled model advertises its successor too, but only a retired model is remapped.
+	const replacement = header(headers, "x-venice-deprecated-replacement");
+	const remapped = header(headers, "x-venice-deprecated") === "true" && !headers.has("sunset") && !headers.has("deprecation");
+	const served = header(headers, "x-venice-model-id") ?? (remapped ? replacement : undefined) ?? model.id;
+	return { served, priced: served === model.id ? model : lookup(served) };
+}
+
+/** Price from the payload actually sent (a provider hook can replace it), without guessing for another model. */
+function estimateSentUsage(
+	priced: VeniceImageModel | undefined,
+	modelId: string,
+	sent: Record<string, unknown>,
+	images: number,
+): AssistantImages["usage"] {
+	if (!priced || (sent.model ?? sent.modelId) !== modelId) return undefined;
+	const count = Array.isArray(sent.images) ? sent.images.length : sent.image ? 1 : 0;
+	const quality = typeof sent.quality === "string" ? sent.quality : undefined;
+	let size = typeof sent.resolution === "string" ? sent.resolution : undefined;
+	const width = typeof sent.width === "number" && Number.isFinite(sent.width) ? sent.width : undefined;
+	const height = typeof sent.height === "number" && Number.isFinite(sent.height) ? sent.height : undefined;
+	if (!size && priced.venice && (width !== undefined || height !== undefined)) {
+		size = tierForPixels(priced.venice, width, height);
+	}
+	return imageUsage(priced, size, count, { quality, images });
+}
+
+function appendResponseNotices(
+	result: AssistantImages,
+	headers: Headers,
+	sent: Record<string, unknown>,
+	modelId: string,
+	served: string,
+): void {
+	const enhanced = header(headers, "x-venice-enhanced-prompt");
+	if (enhanced) {
+		result.output.push({ type: "text", text: `Enhanced prompt: ${cleanText(decodeHeader(enhanced))}` });
+	}
+	const hasStyleReferences = Array.isArray(sent.style_references) && sent.style_references.length > 0;
+	if (result.usage && (enhanced || sent.enable_web_search || hasStyleReferences)) {
+		result.output.push({
+			type: "text",
+			text: "The cost estimate covers the image only, not possible charges for prompt enhancement, web search or style references.",
+		});
+	}
+	const warning = header(headers, "x-venice-model-deprecation-warning");
+	if (served !== modelId) {
+		result.output.push({ type: "text", text: `Venice served ${singleLine(served)} instead of ${modelId}.` });
+	} else if (warning) {
+		result.output.push({ type: "text", text: cleanText(warning) });
+	}
+	if (header(headers, "x-venice-is-blurred") === "true") {
+		result.output.push({ type: "text", text: "Venice blurred this image with Safe Mode." });
+	}
+}
+
 async function readImage(
 	response: Response,
 	model: VeniceImageModel,
@@ -631,40 +733,32 @@ async function readImage(
 	const headers = response.headers;
 	const id = header(headers, "x-inference-request-id") ?? header(headers, "x-request-id");
 	if (id) result.responseId = id;
-	// A scheduled model advertises its successor too, but only a retired model is remapped.
-	const replacement = header(headers, "x-venice-deprecated-replacement");
-	const remapped = header(headers, "x-venice-deprecated") === "true" && !headers.has("sunset") && !headers.has("deprecation");
-	const served = header(headers, "x-venice-model-id") ?? (remapped ? replacement : undefined) ?? model.id;
-	const priced = served === model.id ? model : lookup(served);
-	// A provider hook can replace the payload. Use the options actually sent, and don't invent a
-	// price for a different model.
+
+	const { served, priced } = resolveServedModel(headers, model, lookup);
 	const sent = isPlainObject(payload) ? payload : {};
-	const estimate = (images: number): AssistantImages["usage"] => {
-		if (!priced || (sent.model ?? sent.modelId) !== model.id) return undefined;
-		const count = Array.isArray(sent.images) ? sent.images.length : sent.image ? 1 : 0;
-		const quality = typeof sent.quality === "string" ? sent.quality : undefined;
-		let size = typeof sent.resolution === "string" ? sent.resolution : undefined;
-		if (!size && priced.venice && (typeof sent.width === "number" || typeof sent.height === "number")) {
-			size = tierForPixels(priced.venice, sent.width as number | undefined, sent.height as number | undefined);
-		}
-		return imageUsage(priced, size, count, { quality, images });
-	};
-	const usage = estimate(1);
+	const singleUsage = estimateSentUsage(priced, model.id, sent, 1);
 	if (!response.ok) {
-		const detail = await imageErrorDetail(response, result, usage);
+		const detail = await imageErrorDetail(response, result, singleUsage);
 		return failResult(result, `HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
 	}
+
 	const several = sent.return_binary === false;
 	const violation = header(headers, "x-venice-is-content-violation") === "true";
-	if (violation && !several) {
-		return failResult(result, "Image blocked by content policy");
-	}
 	const mimeType = header(headers, "content-type")?.split(";")[0].trim().toLowerCase();
-	if (several && mimeType === "application/json") {
-		const images = variantImages(await response.json());
+	if (several) {
+		if (mimeType !== "application/json") {
+			return failResult(result, `Expected JSON image data, got ${singleLine(mimeType) || "no content type"}`);
+		}
+		let body: unknown;
+		try {
+			body = await response.json();
+		} catch {
+			return failResult(result, "Invalid JSON image response");
+		}
+		const images = variantImages(body);
 		if (!images.length) return failResult(result, "Response contained no valid images");
 		result.output.push(...images);
-		const charged = estimate(images.length);
+		const charged = estimateSentUsage(priced, model.id, sent, images.length);
 		if (charged) result.usage = charged;
 		const requested = Number(sent.variants);
 		if (images.length < requested) {
@@ -674,25 +768,18 @@ async function readImage(
 			result.output.push({ type: "text", text: "Venice flagged a content violation; one or more variants may be blacked out." });
 		}
 	} else {
+		if (violation) return failResult(result, "Image blocked by content policy");
 		const imageType = IMAGE_TYPES.find((type) => type === mimeType);
-		if (!imageType) return failResult(result, `Expected binary image data, got ${singleLine(mimeType) || "no content type"}`);
+		if (!imageType) {
+			return failResult(result, `Expected binary image data, got ${singleLine(mimeType) || "no content type"}`);
+		}
 		const bytes = Buffer.from(await response.arrayBuffer());
 		if (!isValidImage(bytes, imageType)) return failResult(result, `Invalid ${imageType} response`);
-		if (usage) result.usage = usage;
+		if (singleUsage) result.usage = singleUsage;
 		result.output.push({ type: "image", data: bytes.toString("base64"), mimeType: imageType });
 	}
-	const enhanced = header(headers, "x-venice-enhanced-prompt");
-	if (enhanced) result.output.push({ type: "text", text: `Enhanced prompt: ${cleanText(decodeHeader(enhanced))}` });
-	if (result.usage && (enhanced || sent.enable_web_search || sent.style_references)) {
-		result.output.push({ type: "text", text: "The cost estimate covers the image only, not possible charges for prompt enhancement, web search or style references." });
-	}
-	const warning = header(headers, "x-venice-model-deprecation-warning");
-	if (served !== model.id) {
-		result.output.push({ type: "text", text: `Venice served ${singleLine(served)} instead of ${model.id}.` });
-	} else if (warning) result.output.push({ type: "text", text: cleanText(warning) });
-	if (header(headers, "x-venice-is-blurred") === "true") {
-		result.output.push({ type: "text", text: "Venice blurred this image with Safe Mode." });
-	}
+
+	appendResponseNotices(result, headers, sent, model.id, served);
 	return result;
 }
 

@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
-import { access, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createVeniceImageModelsTool, createVeniceImageTool } from "../extensions/venice/image-tool.ts";
+import { fakeRenderContext, plainTheme, renderText } from "./helpers/augment.ts";
 import { isolateKeyEnvironment } from "./helpers/keys.ts";
 import { makeSession } from "./helpers/session.ts";
 
 isolateKeyEnvironment();
 
 const webp = "UklGRngAAABXRUJQVlA4IGwAAADQBgCdASqAAIAAPpFIoUylpCMiIIgAsBIJaW7hdKD9nAAAT4QabbEXiCo57Yi8QVHPbEXiCo57Yi8QVHPbEPAA/v6O8///a0P/Vof+rQ/lu/+1NiqnlrW8MsbQqHCkc0UtpdSStFRIQAAAAAA=";
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAAA1BMVEX/AAAZ4gk3AAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==";
 const bytes = Buffer.from(webp, "base64");
 
 const generation = { constraints: { widthHeightDivisor: 8, steps: { max: 8 } }, pricing: { generation: { usd: 0.01 } } };
@@ -21,7 +24,13 @@ const catalogs: Record<string, object[]> = {
 	text: [{ id: "chat", type: "text", model_spec: { capabilities: { supportsFunctionCalling: true } } }],
 	image: [
 		{ id: "z-image-turbo", type: "image", model_spec: { name: "Z-Image Turbo", privacy: "private", ...generation } },
-		{ id: "gpt", type: "image", model_spec: { name: "GPT", constraints: { ...tiers, aspectRatios: ["1:1"] }, pricing: { quality } } },
+		{
+			id: "gpt", type: "image", model_spec: {
+				name: "GPT",
+				constraints: { ...tiers, aspectRatios: ["1:1"], maxStyleReferences: 2, supportsStyleReferenceStrength: true },
+				pricing: { quality },
+			},
+		},
 	],
 	inpaint: [{ id: "gpt-edit", type: "inpaint", model_spec: { name: "GPT", constraints: { ...tiers, maxInputImages: 2 }, pricing: { quality } } }],
 	decision: [],
@@ -51,9 +60,16 @@ async function imageSession(t: TestContext, reply: Reply = () => new Response(by
 		const result = session.messages.find((message) => message.role === "toolResult" && message.toolCallId === call.id);
 		assert.ok(result?.role === "toolResult");
 		const text = result.content.map((block) => (block.type === "text" ? block.text : "")).join("\n");
-		const saved = /Saved to (\S*pi-venice-image-\S+)/.exec(text)?.[1];
-		if (saved) t.after(() => rm(dirname(saved), { recursive: true, force: true }));
-		return { text, saved, isError: result.isError, images: result.content.filter((block) => block.type === "image").length };
+		const savedPaths = Array.from(text.matchAll(/Saved to (\S*pi-venice-image-\S+)/g), (match) => match[1]);
+		const tempDirs = new Set(savedPaths.map((file) => dirname(file)));
+		for (const dir of tempDirs) t.after(() => rm(dir, { recursive: true, force: true }));
+		return {
+			text,
+			saved: savedPaths[0],
+			savedPaths,
+			isError: result.isError,
+			images: result.content.filter((block) => block.type === "image").length,
+		};
 	}
 	return { session, run, requests, cwd };
 }
@@ -110,7 +126,7 @@ describe("venice_image", () => {
 		assert.ok(Math.abs(session.getSessionStats().cost - 0.29) < 1e-9);
 	});
 
-	it("saves and charges each returned variant, reporting missing ones", async (t) => {
+	it("saves and charges each returned variant, reporting missing ones and sharing one temp directory", async (t) => {
 		const { session, run, requests, cwd } = await imageSession(t, () => Response.json({ images: [webp, webp] }));
 		const result = await run({ prompt: "a fox", variants: 3, output_path: "fox.webp" });
 		assert.equal(result.images, 2);
@@ -119,29 +135,56 @@ describe("venice_image", () => {
 		assert.equal(requests[0].body.variants, 3);
 		assert.deepEqual((await readdir(cwd)).filter((name) => name.startsWith("fox")).sort(), ["fox-1.webp", "fox-2.webp"]);
 		assert.equal(session.getSessionStats().cost, 0.02);
+
+		const tempVariants = await run({ prompt: "a fox", variants: 2 });
+		assert.equal(tempVariants.isError, false, tempVariants.text);
+		assert.equal(tempVariants.savedPaths.length, 2);
+		assert.equal(dirname(tempVariants.savedPaths[0]), dirname(tempVariants.savedPaths[1]));
+		assert.deepEqual((await readdir(dirname(tempVariants.savedPaths[0]))).sort(), ["image-1.webp", "image-2.webp"]);
 	});
 
-	it("rejects foreseeable problems before any request", async (t) => {
+	it("sends style_references as data URIs and notes format mismatches", async (t) => {
+		const { run, requests, cwd } = await imageSession(t, () => new Response(Buffer.from(png, "base64"), { headers: { "content-type": "image/png" } }));
+		await writeFile(join(cwd, "ref.webp"), bytes);
+		const result = await run({
+			prompt: "a fox",
+			model: "gpt",
+			quality: "low",
+			output_path: "styled/fox.webp",
+			style_references: [{ path: "ref.webp", strength: 0.7 }],
+		});
+		assert.equal(result.isError, false, result.text);
+		assert.deepEqual(requests[0].body.style_references, [{ image: `data:image/webp;base64,${webp}`, strength: 0.7 }]);
+		assert.match(result.text, /contains png data, which Venice returned instead/);
+		assert.match(result.text, /covers the image only/);
+	});
+
+	it("rejects foreseeable problems before any request without leaving directories behind", async (t) => {
 		const { run, requests, cwd } = await imageSession(t);
 		await writeFile(join(cwd, "taken.webp"), "keep");
 		await writeFile(join(cwd, "in.webp"), bytes);
 		await writeFile(join(cwd, "notes.txt"), "text");
+		await symlink(join(cwd, "missing-target.webp"), join(cwd, "dangling.webp"));
 		for (const [args, expected] of [
+			[{ prompt: "   " }, /text prompt is required/],
 			[{ output_path: "taken.webp" }, /already exists/],
+			[{ output_path: "dangling.webp" }, /already exists/],
+			[{ output_path: "notes.txt/fox.webp" }, /not a directory/],
 			[{ output_path: "fox.gif" }, /must end in/],
 			[{ output_path: "fox.png", format: "webp" }, /but format is webp/],
-			[{ model: "gp" }, /Unknown Venice image model gp\. Similar: gpt, gpt-edit/],
+			[{ model: "GP" }, /Unknown Venice image model GP\. Similar: gpt, gpt-edit/],
 			[{ images: ["in.webp"] }, /Editing needs a model/],
+			[{ model: "   ", images: ["in.webp"] }, /Editing needs a model/],
 			[{ model: "gpt-edit", images: ["missing.png"] }, /Image not found/],
 			[{ model: "gpt-edit", images: ["notes.txt"] }, /not a PNG/],
 			[{ model: "gpt-edit", images: ["in.webp"], seed: 1 }, /seed is not available for edits/],
 			[{ model: "gpt", images: ["in.webp"] }, /text only/],
-			[{ model: "gpt", quality: "medium" }, /quality medium; low, high/],
+			[{ model: "gpt", quality: "medium", output_path: "never-created/fox.webp" }, /quality medium; low, high/],
 			[{ quality: "low" }, /omit quality/],
 			[{ transparent_background: true }, /transparent_background/],
 			[{ enable_web_search: true }, /enable_web_search/],
 			[{ style_references: [{ path: "in.webp" }] }, /style_references/],
-			[{ steps: 9 }, /at most 8 steps/],
+			[{ steps: 9, output_path: "also-never-created/fox.webp" }, /at most 8 steps/],
 			[{ width: 1000, height: 1281 }, /multiples of 8/],
 			[{ width: 512, aspect_ratio: "1:1" }, /not both/],
 		] as const) {
@@ -151,6 +194,8 @@ describe("venice_image", () => {
 		}
 		assert.equal(requests.length, 0);
 		assert.equal(await readFile(join(cwd, "taken.webp"), "utf8"), "keep");
+		await assert.rejects(access(join(cwd, "never-created")));
+		await assert.rejects(access(join(cwd, "also-never-created")));
 	});
 
 	it("keeps a paid image when its path becomes unavailable during the request", async (t) => {
@@ -186,6 +231,33 @@ describe("venice_image", () => {
 		assert.equal(result.isError, false, result.text);
 		assert.match(result.text, /fox\.webp 128 0\.01/);
 	});
+	it("renders tool calls safely across partial, edit and long-prompt args", () => {
+		const imageTool = createVeniceImageTool();
+		const partial = imageTool.renderCall!({} as never, plainTheme, fakeRenderContext());
+		assert.equal(renderText(partial), "venice_image ...");
+
+		const editWithoutModel = imageTool.renderCall!(
+			{ prompt: "brighten", images: ["in.webp"] },
+			plainTheme,
+			fakeRenderContext({ lastComponent: partial }),
+		);
+		assert.equal(editWithoutModel, partial);
+		assert.equal(renderText(editWithoutModel), "venice_image brighten");
+
+		const full = imageTool.renderCall!(
+			{ prompt: "a ".repeat(100), model: "gpt", resolution: "2K", quality: "low", variants: 2 },
+			plainTheme,
+			fakeRenderContext(),
+		);
+		assert.match(renderText(full), /^venice_image a .*\.{3} \(gpt, 2K, low, x2\)$/);
+
+		const modelsTool = createVeniceImageModelsTool();
+		assert.equal(renderText(modelsTool.renderCall!({}, plainTheme, fakeRenderContext())), "venice_image_models all");
+		assert.equal(
+			renderText(modelsTool.renderCall!({ operation: "edit", query: "gpt" }, plainTheme, fakeRenderContext())),
+			"venice_image_models edit gpt",
+		);
+	});
 });
 
 describe("venice_image_models", () => {
@@ -195,7 +267,7 @@ describe("venice_image_models", () => {
 		const { run, requests } = await imageSession(t);
 		const all = await run({}, "venice_image_models");
 		assert.equal(all.text.split("\n").length, 8);
-		assert.match(all.text, /^gpt \| GPT \(anonymized\) \| 1K \$0\.02-\$0\.26, 2K \$0\.03-\$0\.5 \| quality$/m);
+		assert.match(all.text, /^gpt \| GPT \(anonymized\) \| 1K \$0\.02-\$0\.26, 2K \$0\.03-\$0\.5 \| quality styles$/m);
 		const edits = await run({ operation: "edit", query: "quality GPT" }, "venice_image_models");
 		assert.match(edits.text, /^gpt-edit \|[\s\S]*quality: low, high \(default high\)[\s\S]*images: up to 2/);
 		assert.match((await run({ query: "nothing" }, "venice_image_models")).text, /None of the 8/);
