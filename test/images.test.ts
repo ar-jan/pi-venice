@@ -76,6 +76,59 @@ describe("Venice image adapter", () => {
 		assert.equal((await run({ quality: "low" })).usage, undefined);
 	});
 
+	it("prices the tier implied by pixel dimensions and flags charges the estimate leaves out", async () => {
+		const generator = toPiImageModel({
+			id: "tiered", type: "image", model_spec: {
+				constraints: { aspectRatios: ["1:1"], resolutions: ["1K", "2K"], defaultResolution: "1K" },
+				pricing: { resolutions: { "1K": { usd: 0.01 }, "2K": { usd: 0.02 } } },
+			},
+		})!;
+		const run = (venice: object, headers?: Record<string, string>) => veniceImages(new Keyring()).generateImages(
+			generator, context, { ...auth, fetch: async () => ok(headers), metadata: { venice } },
+		);
+		assert.equal((await run({ width: 1536 })).usage?.cost.total, 0.01);
+		assert.equal((await run({ width: 1537, height: 100 })).usage?.cost.total, 0.02);
+		const hookMixed = await veniceImages(new Keyring()).generateImages(generator, context, {
+			...auth, fetch: async () => ok(), onPayload: (body) => ({ ...body as object, width: 1537, height: "bad" }),
+		});
+		assert.equal(hookMixed.usage?.cost.total, 0.02);
+		const enhanced = await run({ enhance_prompt: true }, { "x-venice-enhanced-prompt": "a%20bright%20kite" });
+		assert.equal(enhanced.usage?.cost.total, 0.01);
+		assert.match(JSON.stringify(enhanced.output.slice(1)), /a bright kite.*image only/);
+		const enhancedNoHeader = await run({ enhance_prompt: true });
+		assert.match(JSON.stringify(enhancedNoHeader.output.slice(1)), /image only/);
+	});
+
+	it("handles malformed, non-JSON and content-flagged variants responses cleanly", async () => {
+		const api = veniceImages(new Keyring());
+		const runVariants = (response: Response) => api.generateImages(model, context, {
+			...auth, metadata: { venice: { variants: 2 } }, fetch: async () => response,
+		});
+		for (const images of [[], ["AAAA"], undefined]) {
+			const result = await runVariants(Response.json({ images }));
+			assert.match(result.errorMessage!, /no valid images/);
+			assert.equal(result.usage, undefined);
+		}
+		const badJson = await runVariants(new Response("{not-json", {
+			headers: { "content-type": "application/json", "x-inference-request-id": "req-json" },
+		}));
+		assert.equal(badJson.stopReason, "error");
+		assert.equal(badJson.responseId, "req-json");
+		assert.match(badJson.errorMessage!, /Invalid JSON/);
+
+		const wrongType = await runVariants(ok({ "x-venice-is-content-violation": "true", "x-request-id": "req-bin" }));
+		assert.equal(wrongType.stopReason, "error");
+		assert.equal(wrongType.responseId, "req-bin");
+		assert.match(wrongType.errorMessage!, /Expected JSON image data/);
+
+		const flagged = await runVariants(Response.json({ images: [webp] }, {
+			headers: { "x-venice-is-content-violation": "true" },
+		}));
+		assert.equal(flagged.stopReason, "stop");
+		assert.equal(flagged.usage?.cost.total, 0.01);
+		assert.match(JSON.stringify(flagged.output.slice(1)), /1 of 2 variants.*content violation/);
+	});
+
 	it("never rotates external or suppressed auth, or retries transport and server errors", async (t) => {
 		for (const authorization of ["Basic gateway", null]) {
 			const fetch = t.mock.fn(async (_url: unknown, init?: RequestInit) => {

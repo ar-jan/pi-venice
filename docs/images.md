@@ -1,12 +1,20 @@
 # Image generation and editing
 
-Venice generators and editors are native Pi `image` models, not chat models in `/model` or
-separate tools. Each request asks for **one image** and can incur a charge. They use the same
-Venice credentials, [gateway](models.md#custom-gateway) and [key selection](key-rotation.md) as chat.
+Venice generators and editors are native Pi `image` models, not chat models in `/model`. Use them
+through the opt-in [`venice_image` tool](tools.md#venice_image), or through codemode as described
+below. Both can incur a charge and use the same Venice credentials, [gateway](models.md#custom-gateway) and [key selection](key-rotation.md) as chat.
 
-After updating, run `/reload` and `/venice-refresh-models`. Enable Pi's `codemode` tool if needed
+| Use | For |
+| --- | --- |
+| `venice_image` | Quality, transparency, variants and Venice's other options, full-size edit inputs, saving to a chosen path |
+| codemode `models.generateImages()` | Scripts that also use other providers, or that pass an image between models without saving it |
+
+After updating, run `/reload` and `/venice-refresh-models`. For the codemode route, enable Pi's `codemode` tool if needed
 (`"defaultTools": ["+codemode"]` in `settings.json`, or add `+codemode` to your existing list).
-Extensions can use `ctx.modelRegistry.generateImages()` without codemode.
+Extensions can use `ctx.modelRegistry.generateImages()` without codemode, and pass the options listed
+for [`venice_image`](tools.md#venice_image) under their Venice names, for example
+`{ metadata: { venice: { quality: "low" } } }`. There `style_references` takes `{ image, strength? }`
+with a data URI, and `format` also applies to edits.
 
 ## Choose a model
 
@@ -24,8 +32,8 @@ return modelsList.map(m => ({
 `venice.operation` is `generate` (text only) or `edit` (text plus images). Names include the
 privacy tier and mark editors with `edit`. Choose the actual editor ID from the list; appending
 `-edit` to a generator ID is not reliable. Use `models.getModelOfType("image", "venice", id)` to
-inspect one model's `venice` metadata, including `aspectRatios`, `maxPromptLength`, `defaultQuality`
-and `defaultResolution` when known.
+inspect one model's `venice` metadata, including `aspectRatios`, `maxPromptLength`, `defaultQuality`,
+`defaultResolution` and optional `features` when known.
 
 ## Generate
 
@@ -76,11 +84,13 @@ be under 32 MiB.
 - Use a listed `aspectRatios` value where provided. Pixel-sized generators instead convert a
   positive ratio to dimensions on the model's pixel grid, up to 1280 per side (1024 for a square).
 - `size` is a resolution tier such as `"2K"`, not dimensions. An empty `resolutions` list means
-  omit `size`. Codemode doesn't accept quality, seed, negative prompt or transparency options.
+  omit `size`. Codemode doesn't accept quality, seed, negative prompt or transparency options; use
+  [`venice_image`](tools.md#venice_image) for those.
 - Pi's session cost includes a **catalog estimate**, not a Venice billing receipt. `pricing` is in
   USD. `byResolution` uses the default quality price when available, otherwise the tier price;
-  models without tier prices use `flat`. `inputImages.additional` applies to each input beyond
+  `byQuality` lists every quality, and models without tier prices use `flat`. `inputImages.additional` applies to each input beyond
   `inputImages.included`, which can be zero. Missing prices produce no usage estimate.
+  Charges for prompt enhancement, web search and style references are not included.
 - No automatic retry except key rotation on HTTP 402. A timeout does **not** prove a request was
   free. A policy rejection with `credits_refunded: false` counts toward estimated cost even though
   the result is an error. Blocked placeholders are discarded. Blurred images and model replacements

@@ -132,6 +132,63 @@ describe("Venice image request", () => {
 		});
 	});
 
+	it("validates Venice options against the catalog, and only where it has metadata", () => {
+		const venice = (value: Record<string, unknown>) => ({ metadata: { venice: value } });
+		const generator = model("image", {
+			supportsWebSearch: true,
+			constraints: { supportsTransparentBackground: true, maxStyleReferences: 1, supportsStyleReferenceStrength: false },
+		});
+		const image = "data:image/png;base64,AAAA";
+		const { body } = buildImageRequest(generator, text, venice({
+			transparent_background: true, enable_web_search: true, style_references: [{ image }], seed: undefined,
+		}));
+		assert.deepEqual(body, {
+			model: "painter", prompt: "a fox", format: "webp", return_binary: true,
+			transparent_background: true, enable_web_search: true, style_references: [{ image }],
+		});
+		const plain = model("image", { constraints: { widthHeightDivisor: 8, steps: { max: -1 } } });
+		assert.equal(plain.venice?.features?.maxSteps, undefined);
+		assert.equal(model("image", { constraints: { steps: { max: Number.NaN } } }).venice?.features?.maxSteps, undefined);
+		assert.deepEqual(buildImageRequest(plain, text, venice({ style_references: [] })).body, {
+			model: "painter", prompt: "a fox", format: "webp", return_binary: true,
+		});
+		for (const [options, expected] of [
+			[{ transparent_background: true, format: "jpeg" }, /png or webp/],
+			[{ format: "gif" }, /format must be one of/],
+			[{ quality: "ultra" }, /quality must be one of/],
+			[{ variants: 0 }, /variants must be an integer between 1 and 4/],
+			[{ variants: 5 }, /variants must be an integer between 1 and 4/],
+			[{ variants: 1.5 }, /variants must be an integer between 1 and 4/],
+			[{ steps: 0 }, /steps must be an integer >= 1/],
+			[{ cfg_scale: 0 }, /cfg_scale must be a number greater than 0/],
+			[{ cfg_scale: 21 }, /cfg_scale must be a number greater than 0/],
+			[{ lora_strength: 101 }, /lora_strength must be an integer between 0 and 100/],
+			[{ seed: 1_000_000_000 }, /seed must be an integer between/],
+			[{ safe_mode: "false" }, /safe_mode must be a boolean/],
+			[{ style_preset: 123 }, /style_preset must be a string/],
+			[{ negative_prompt: "a".repeat(7501) }, /negative_prompt must be at most 7500/],
+			[{ style_references: [{ image }, { image }] }, /at most 1/],
+			[{ style_references: [{ image, strength: 0.5 }] }, /strength/],
+			[{ style_references: [{ image, strength: 0 }] }, /between 0\.1 and 1/],
+			[{ style_references: "not-an-array" }, /must be an array/],
+			[{ style_references: [{ image: "" }] }, /image string/],
+			[{ colour: "red" }, /Unknown Venice image option colour/],
+			[{ toString: 1 }, /Unknown/],
+		] as const) assert.throws(() => buildImageRequest(generator, text, venice(options)), expected);
+
+		for (const invalid of [{ width: 0 }, { height: -8 }, { width: 4097 }]) {
+			assert.throws(() => buildImageRequest(plain, text, venice(invalid)), /between 1 and 4096/);
+		}
+
+		const cached = { ...generator, venice: { ...generator.venice!, features: undefined } };
+		assert.throws(() => buildImageRequest(cached, text, venice({ quality: "low" })), /venice-refresh-models/);
+		assert.doesNotThrow(() => buildImageRequest(cached, text, venice({ seed: 1 })));
+		const custom = { ...generator, venice: undefined };
+		assert.doesNotThrow(() => buildImageRequest(custom, text, venice({ quality: "low" })));
+		const huge = `data:image/png;base64,${"A".repeat(11 * 1024 * 1024)}`;
+		assert.throws(() => buildImageRequest(custom, text, venice({ style_references: [{ image: huge }] })), /under 8 MB/);
+	});
+
 	it("checks prompts, image counts and edit area before upload", () => {
 		const editor = model("inpaint", { constraints: { promptCharacterLimit: 5, aspectRatios: ["1:1"] } });
 		const generator = model("image", { constraints: { aspectRatios: ["1:1"] } });
