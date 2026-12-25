@@ -52,7 +52,10 @@ Venice's own options, which start **on** and are billed per call; switch them of
 [plugin's README](roam/README.md).
 
 It shares no configuration with Pi: keys, `models.json` settings and `VENICE_API_KEY` variables are not read, and key
-rotation, custom gateways and per-model `venice_parameters` are not available there.
+rotation and per-model `venice_parameters` are not available there. A provider has its own **gateway address** under
+Advanced in its Settings: any http(s) base, such as a local proxy at `http://127.0.0.1:8787/api/v1`, gets the model
+list, chat, images and the Venice tools. A new address needs its own key: saving one drops the key stored for the old
+address, and someone signs in again.
 
 ## Docs
 

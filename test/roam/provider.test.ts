@@ -91,7 +91,7 @@ describe("the Venice provider on the server", () => {
 			{ principal: w.maker },
 		);
 		await account(async (ref) => {
-			assert.equal(await ref.key({}, context), "second-key");
+			assert.equal((await ref.authorize({}, context)).auth.apiKey, "second-key");
 			await until(ref.signedIn, (signedIn) => signedIn === true, within("signed in", context));
 		});
 	});

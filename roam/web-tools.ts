@@ -40,7 +40,10 @@ async function withKey<T>(
 	const { auth } = await authorize({}, context);
 	try {
 		return await call({
-			endpoint: { baseUrl: VENICE_BASE_URL, ...(auth.apiKey === undefined ? {} : { apiKey: auth.apiKey }) },
+			endpoint: {
+				baseUrl: auth.baseUrl ?? VENICE_BASE_URL,
+				...(auth.apiKey === undefined ? {} : { apiKey: auth.apiKey }),
+			},
 			keyring: new Keyring(),
 			...(context.abortSignal === undefined ? {} : { signal: context.abortSignal }),
 		});

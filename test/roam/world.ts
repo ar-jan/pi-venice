@@ -42,7 +42,7 @@ export async function pluginCopy(): Promise<{ readonly dir: string; remove(): Pr
 	return { dir, remove: () => rm(root, { recursive: true, force: true }) };
 }
 
-export type VeniceRequest = { readonly path: string; readonly key: string | null; readonly body: any };
+export type VeniceRequest = { readonly base: string; readonly path: string; readonly key: string | null; readonly body: any };
 export type Answer = (request: VeniceRequest) => Response | undefined;
 
 const usd = (amount: number) => ({ usd: amount, diem: amount });
@@ -113,21 +113,31 @@ export const PNG = Buffer.from(
 /** Answers this process's requests to Venice (the test server and its worker run in it); others go out as usual. */
 export class FakeVenice {
 	readonly requests: VeniceRequest[] = [];
+	/** Addresses it answers, its own path relative to each. */
+	readonly bases = new Set<string>([VENICE]);
 	/** Asked first; `undefined` falls through to the model lists. */
 	answer: Answer = () => undefined;
+	/** Waited for before a request is answered: holds one back. */
+	before: (request: VeniceRequest) => Promise<void> = async () => {};
 	readonly #real = globalThis.fetch;
 
 	constructor() {
 		globalThis.fetch = async (input, init) => {
 			const request = new Request(input, init);
-			if (!request.url.startsWith(VENICE)) return this.#real(input, init);
+			const base = [...this.bases].find(
+				(candidate) =>
+					request.url.startsWith(candidate.endsWith("/") ? candidate : `${candidate}/`),
+			);
+			if (base === undefined) return this.#real(input, init);
 			const text = await request.text();
 			const seen: VeniceRequest = {
-				path: request.url.slice(VENICE.length),
+				base,
+				path: request.url.slice(base.length).replace(/^\/+/, ""),
 				key: request.headers.get("authorization")?.replace(/^Bearer /, "") ?? null,
 				body: text === "" ? undefined : JSON.parse(text),
 			};
 			this.requests.push(seen);
+			await this.before(seen);
 			const answer = this.answer(seen);
 			if (answer !== undefined) return answer;
 			const type = /^models\?type=(\w+)$/.exec(seen.path)?.[1];
@@ -138,6 +148,11 @@ export class FakeVenice {
 	/** The last request whose path starts with `path`. */
 	last(path: string): VeniceRequest | undefined {
 		return this.requests.findLast((request) => request.path.startsWith(path));
+	}
+
+	/** Answers at `base` too, as a gateway in front of Venice would. */
+	at(base: string): void {
+		this.bases.add(base.replace(/\/+$/, ""));
 	}
 
 	restore(): void {
@@ -212,7 +227,8 @@ export async function world(
 				fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
 				fauxAssistantMessage([fauxText("ok")]),
 			]);
-			await h.ask("go", context);
+			const settled = await h.ask("go", context);
+			if (settled.status !== "done") throw new Error(`the script's turn ended ${settled.status}: ${JSON.stringify(settled)}`);
 			return h.results().findLast(({ tool }) => tool === "codemode")!;
 		};
 		return {

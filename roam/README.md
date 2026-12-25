@@ -11,6 +11,11 @@ search, page reading and image generation, all over your own Venice API key.
   and change the prompt cache. The list also refreshes by itself every four hours while in use.
 - **Model names** say how Venice handles your data: `private` or `anonymized`, `TEE` for models in an attested enclave,
   and `deprecated` with a date for those going away.
+- **A gateway or proxy:** under **Advanced** in its Settings, a provider can use another address than Venice's own,
+  such as a local proxy at `http://127.0.0.1:8787/api/v1`. The address is checked when saved, and the model list, chat,
+  images and web tools all go there. A different address needs a key of its own: saving one drops the stored key, so
+  no request carries it to an address it was not entered for. Sign in again to use the new address: while a gateway is
+  set, the sign-in shows the address your key goes to.
 - **One key per provider.** For a second key, add a second Venice AI provider. There is no automatic switch to it when
   the first runs out of balance.
 - **Venice tools** give agents web search, web page reading and image generation, with any chat model. They are on
@@ -61,7 +66,9 @@ return made.images;
 ## Rules
 
 - The key is kept in Pi's vault. A session's worker gets it for one request at a time, and it is taken out of error
-  texts before they reach the conversation.
+  texts before they reach the conversation. Only a person with Admin on the provider can change its gateway
+  address, and the key goes only to the address it was entered for. Agents with Admin can see the address but not change
+  it; other people and agents can't see it.
 - Costs are what Venice billed for chat, and catalog estimates for images. Venice doesn't report the cost of a search or
   scrape, so Pi doesn't count it.
 - An interrupted search, scrape or image is not run again after a restart: it may have been billed.

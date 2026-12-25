@@ -59,7 +59,7 @@ async function imageModels(
 	const held = nearest();
 	const list = held?.ref.imageModels;
 	if (held === undefined || list === undefined) throw noProvider();
-	// Made by core/catalog.ts and kept whole by the provider.
+	// Made by core/catalog.ts and kept by the provider, which leaves out only their address.
 	const models = (await list({}, context)) as readonly VeniceImageModel[];
 	if (models.length === 0) throw new Error("venice: no image models are loaded yet; refresh the provider's models");
 	return { held, models };

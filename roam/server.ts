@@ -1,6 +1,6 @@
 /** The plugin's kinds on the server: the provider's sign-in, model definitions and request auth; the tools' switches. */
-import { defineFacet, invalid, type JsonValue, type PersonId } from "@earendil-works/pi-roam/v1";
-import { flowOf } from "@earendil-works/pi-roam/v1/auth";
+import { type Ctx, defineFacet, invalid, type JsonValue, type PersonId, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import { type AttemptId, flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
 	DEFAULT_PROMPT_CACHE,
@@ -12,8 +12,7 @@ import { isModelType, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { CredentialFlows, saveSignInCredential } from "@earendil-works/pi-roam/v1/server/auth";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { ModelDefinitions, setPromptCache, typedModelInfo } from "@earendil-works/pi-roam/v1/server/providers";
-import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { Account, Login, modelsOf, SavedCatalog, serveAccount } from "./account.ts";
+import { Account, Login, modelsOf, ProviderSettings, SavedCatalog, serveAccount } from "./account.ts";
 import {
 	VENICE_NAME,
 	VENICE_PROVIDER_TYPE,
@@ -87,20 +86,30 @@ export default defineFacet((host, self) => {
 	thingServer(host, VeniceProvider, {
 		// Lets device policy restrict who makes one, as for the built-in providers.
 		policy: { restrict: {} },
-		values: [Login, SavedCatalog, PromptCacheSettings],
+		values: [Login, ProviderSettings, SavedCatalog, PromptCacheSettings],
 		making: async ({ thing, input, by }, ctx) => {
 			const { token } = await saveSignInCredential(
 				{ person: personOf(by), attempt: input.attempt, flow: FLOW, thing, binding: "unbound" },
 				keyToStore,
 				ctx,
 			);
-			await Login.start(thing, { token }, ctx);
+			await Login.start(thing, { token, baseUrl: "" }, ctx);
 		},
 		implement: ({ thing, caller, self: object }) => {
 			const account = object.get(Account, { provider: thing });
-			const login = Login.at(object, thing);
 			const promptCache = PromptCacheSettings.at(object, thing);
-			const secrets = object.get(Secrets, {});
+			const signInAt = async (
+				{ attempt, baseUrl }: { readonly attempt: AttemptId; readonly baseUrl: string },
+				ctx: Ctx<PiRoamPrincipal>,
+			): Promise<null> => {
+				await account.checkAddress({ baseUrl }, ctx);
+				const { token } = await saveSignInCredential(
+					{ person: personOf(caller), attempt, flow: FLOW, thing, binding: "unbound" },
+					keyToStore,
+					ctx,
+				);
+				return account.select({ token, baseUrl }, ctx);
+			};
 			return {
 				info: object.derive([account.signedIn, account.listed], ([signedIn, catalog]): ModelProviderInfo => ({
 					providerType: VENICE_PROVIDER_TYPE,
@@ -111,30 +120,22 @@ export default defineFacet((host, self) => {
 				})),
 				models: object.list("models", account.rows).value,
 				modelsRefreshedAt: account.refreshedAt,
+				baseUrl: () => account.baseUrl,
+				setBaseUrl: ({ baseUrl }, ctx) => account.setBaseUrl({ baseUrl: baseUrl ?? "" }, ctx),
 				refreshModels: (_args, ctx) => account.refresh({}, ctx),
 				promptCache: promptCache.value,
 				imageModels: async (_args, ctx) =>
-					modelsOf(await account.definitions({}, ctx)).filter((model) => isModelType(model, "image")),
+					modelsOf(await account.definitions({}, ctx)).flatMap((model) => {
+						if (!isModelType(model, "image")) return [];
+						// Agents who may use the provider may not all see its address.
+						const { baseUrl: _, ...shown } = model;
+						return [shown];
+					}),
 				setPromptCache: (change, ctx) => setPromptCache(promptCache, change, ctx),
-				authorize: async (_args, ctx) => ({
-					auth: { apiKey: await account.key({}, ctx) },
-					source: "Venice API key",
-				}),
-				signInAgain: async ({ attempt }, ctx) => {
-					const { token } = await saveSignInCredential(
-						{ person: personOf(caller), attempt, flow: FLOW, thing, binding: "unbound" },
-						keyToStore,
-						ctx,
-					);
-					let previous = "";
-					await login.update((now) => {
-						previous = now.token;
-						return { token };
-					}, ctx);
-					// One left behind goes when the account next starts.
-					if (previous !== "") await secrets.remove({ thing, token: previous }, ctx).catch(() => {});
-					return null;
-				},
+				authorize: (_args, ctx) => account.authorize({}, ctx),
+				// Its caller saw no address, so it is for Venice's own.
+				signInAgain: ({ attempt }, ctx) => signInAt({ attempt, baseUrl: "" }, ctx),
+				signInAt,
 			};
 		},
 	});

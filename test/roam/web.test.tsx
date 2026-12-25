@@ -11,7 +11,7 @@ import { waitFor } from "@testing-library/dom";
 import { VENICE_TOOLS, type VeniceProvider, type VeniceProviderId, VeniceTools } from "../../roam/contract.ts";
 import { MadeImages } from "../../roam/tool-cards.tsx";
 import veniceWeb, { VeniceMake } from "../../roam/web.tsx";
-import { failModelLists, fakeVenice, lastKey, makeAs } from "./pages.node.ts";
+import { failModelLists, fakeVenice, lastKey, makeAs, makeByOther } from "./pages.node.ts";
 
 /** Named here: a test loads a page facet by itself only from its own plugin's folder. */
 const WEB = [{ name: "arjan.venice", facet: veniceWeb }];
@@ -95,5 +95,49 @@ describe("the Venice provider's pages", () => {
 		await page.screen.findByText("dot.png");
 		await page.screen.findByText("Generated with Venice");
 		assert.equal(document.querySelectorAll("[data-venice-image]").length, 1);
+	});
+
+	it("sets a gateway address, which drops the key until someone signs in again", async () => {
+		await fakeVenice();
+		const page = await componentPage({ as: "admin", facets: WEB });
+		await settings(page);
+		await page.loaded();
+		await page.user.click(await page.screen.findByRole("button", { name: "Advanced" }));
+		const field = await waitFor(() => {
+			const found = document.querySelector<HTMLInputElement>('input[placeholder="http://127.0.0.1:8787/api/v1"]');
+			assert.ok(found !== null, "the address field");
+			return found;
+		});
+		await page.user.click(field);
+		await page.user.type(field, "http://127.0.0.1:8787/api/v1");
+		await page.user.click(document.querySelector<HTMLElement>("[data-venice-save-base-url]")!);
+		await waitFor(() =>
+			assert.ok(
+				document.querySelector('[data-venice-base-url="http://127.0.0.1:8787/api/v1"]') !== null,
+				"the saved address shows",
+			),
+		);
+		assert.deepEqual(
+			page.calls.log.filter(({ method }) => method === "setBaseUrl").map(({ args }) => args[0]),
+			[{ baseUrl: "http://127.0.0.1:8787/api/v1" }],
+		);
+		// Its key belonged to Venice's own address: the list goes with it.
+		await waitFor(() => assert.match(document.body.textContent ?? "", /Models\s*0/));
+
+		// The next key is for the address shown beside the sign-in.
+		await page.screen.findByText(/the key you enter is sent to http:\/\/127\.0\.0\.1:8787\/api\/v1/);
+		await page.user.click(await page.screen.findByRole("button", { name: /Sign in again/ }));
+		await typeKey(page, "gateway-key");
+		await waitFor(async () => assert.equal(await lastKey(), "gateway-key"));
+		await waitFor(() => assert.match(document.body.textContent ?? "", /Models\s*1/));
+	});
+
+	it("shows a viewer no gateway address and no sign-in", async () => {
+		await fakeVenice();
+		const page = await componentPage({ as: "viewer", facets: WEB });
+		page.render(<ThingPart part="Settings" thing={await makeByOther(page.team)} workspace={page.team} />);
+		await waitFor(() => assert.match(document.body.textContent ?? "", /Models\s*1/));
+		assert.equal(document.querySelector("[data-venice-advanced]"), null);
+		assert.equal(page.screen.queryByRole("button", { name: /Sign in again/ }), null);
 	});
 });
