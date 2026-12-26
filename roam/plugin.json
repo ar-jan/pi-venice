@@ -1,6 +1,6 @@
 {
   "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
-  "name": "arjan.venice",
+  "name": "pi-venice",
   "version": "0.1.0",
   "title": "Venice AI",
   "description": "Venice AI provider for Pi and Pi Roam",

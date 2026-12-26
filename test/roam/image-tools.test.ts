@@ -7,8 +7,8 @@ import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import { saveImages } from "../../roam/image-files.ts";
 import { json, KEY, machineWorld, makeProvider, PNG, ready, type World } from "./world.ts";
 
-const IMAGE = "arjan__venice__tools__image";
-const MODELS = "arjan__venice__tools__image_models";
+const IMAGE = "pi_venice__tools__image";
+const MODELS = "pi_venice__tools__image_models";
 
 const png = () => new Response(PNG, { headers: { "content-type": "image/png" } });
 /** A script making an image; its answer without the data. */

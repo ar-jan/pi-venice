@@ -14,7 +14,7 @@ import veniceWeb, { VeniceMake } from "../../roam/web.tsx";
 import { failModelLists, fakeVenice, lastKey, makeAs, makeByOther } from "./pages.node.ts";
 
 /** Named here: a test loads a page facet by itself only from its own plugin's folder. */
-const WEB = [{ name: "arjan.venice", facet: veniceWeb }];
+const WEB = [{ name: "pi-venice", facet: veniceWeb }];
 
 type Input = InputOf<typeof VeniceProvider>;
 

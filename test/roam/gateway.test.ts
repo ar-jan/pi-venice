@@ -76,7 +76,7 @@ describe("a provider's gateway address", () => {
 		assert.equal(await asAdmin(async (ref) => ref.info.value.status), "signInAgain");
 		// Nothing goes to the new address with the old key: tools refuse before any request.
 		const atChange = w.venice.requests.length;
-		assert.match(await w.failing('return await tools.arjan__venice__tools__search({ query: "x" })'), /no readable API key/);
+		assert.match(await w.failing('return await tools.pi_venice__tools__search({ query: "x" })'), /no readable API key/);
 		assert.deepEqual(w.venice.requests.slice(atChange), []);
 
 		await signedInAgain();
@@ -97,9 +97,9 @@ describe("a provider's gateway address", () => {
 		};
 		try {
 			// Through Pi Roam's model tools and the Venice tools, on the faux chat model.
-			const made = await w.script(`const r = await tools.arjan__venice__tools__image({ model: "z-image-turbo", prompt: "x" }); return { stop: r.stopReason, error: r.errorMessage };`);
+			const made = await w.script(`const r = await tools.pi_venice__tools__image({ model: "z-image-turbo", prompt: "x" }); return { stop: r.stopReason, error: r.errorMessage };`);
 			assert.equal(made.stop, "stop", made.error);
-			assert.deepEqual(await w.script('return await tools.arjan__venice__tools__search({ query: "x" })'), { query: "x", results: [], truncated: false });
+			assert.deepEqual(await w.script('return await tools.pi_venice__tools__search({ query: "x" })'), { query: "x", results: [], truncated: false });
 			// A chat turn on a definition listed from the gateway.
 			const { objects } = await w.harness.harness(context);
 			const model = { provider, model: ids.model("claude-test"), thinking: "off" } as const;

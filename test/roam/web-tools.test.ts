@@ -6,8 +6,8 @@ import { within } from "@earendil-works/pi-roam/v1/testing";
 import { VeniceTools } from "../../roam/contract.ts";
 import { json, KEY, machineWorld, makeProvider, ready, type World } from "./world.ts";
 
-const SEARCH = "arjan__venice__tools__search";
-const SCRAPE = "arjan__venice__tools__scrape";
+const SEARCH = "pi_venice__tools__search";
+const SCRAPE = "pi_venice__tools__scrape";
 
 describe("the Venice web tools", () => {
 	let w: World;
