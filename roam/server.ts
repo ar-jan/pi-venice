@@ -139,7 +139,7 @@ export default defineFacet((host, self) => {
 					}),
 				setPromptCache: (change, ctx) => setPromptCache(promptCache, change, ctx),
 				authorize: (_args, ctx) => account.authorize({}, ctx),
-				// Its caller saw no address, so it is for Venice's own.
+				// Default-endpoint sign-in; only accepts Venice's default URL since the caller didn't confirm a gateway.
 				signInAgain: ({ attempt }, ctx) => signInAt({ attempt, baseUrl: "" }, ctx),
 				signInAt,
 			};

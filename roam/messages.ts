@@ -1,4 +1,3 @@
-/** Texts people see. */
 import { venicePlugin } from "./plugin.ts";
 
 export const messages = venicePlugin.messages({
@@ -10,28 +9,27 @@ export const messages = venicePlugin.messages({
 		keyInvalid: "That is not a Venice API key. Copy it again from venice.ai, without spaces.",
 		personOnly: "Only a person can sign in to Venice.",
 		addressChanged:
-			"That key was entered for another address than this provider uses now. Sign in again in its Settings.",
+			"That key was entered for a different gateway address. Sign in again in Settings.",
 		needsKey: "Venice needs an API key. Open the provider's Settings and sign in again.",
 		catalogFailed: "The Venice model list could not be loaded.",
-		noProvider: "These tools need a Venice AI model provider that this session may use.",
+		noProvider: "These tools require a Venice AI provider available to this session.",
 		tickConfigure: "Set the gateway address",
 		tickSignIn: "Sign in for the gateway address",
 		tickView: "See the gateway address",
 		baseUrl: "Gateway address",
-		baseUrlHint: "Requests go to Venice's own address until you set another, such as a local proxy. A different address needs its own API key: save it, then sign in again.",
+		baseUrlHint: "Leave blank to use Venice directly, or enter a custom gateway URL (e.g. a local proxy). Changing the URL clears the saved key; sign in again after saving.",
 		keyGoesTo: (address: string) => `This provider uses a gateway: the key you enter is sent to ${address}`,
-		baseUrlInvalid: "The address must be an http:// or https:// URL without spaces, a user name, a query or a fragment.",
+		baseUrlInvalid: "The address must be an http:// or https:// URL without spaces, credentials, query strings, or fragments.",
 		advanced: "Advanced",
 		save: "Save",
 		tickImages: "See its image models' prices and options",
-		// The tools' Settings.
 		toolsTitle: "Venice tools",
 		toolsNote: "Agents use the nearest Venice AI provider's key. Venice bills every call to it.",
-		toolsHidden: "Disabled here: agents here and below get no Venice tools.",
+		toolsHidden: "Disabled here: agents in this place and its sub-places will not have Venice tools.",
 		toolSearch: "Search the web",
 		toolScrape: "Read web pages",
 		toolImage: "Generate and edit images",
-		toolImageLine: "With Venice's own options, such as a cheaper quality.",
+		toolImageLine: "Supports Venice-specific options such as quality tiers and style references.",
 		toolImageModels: "List image models with their prices",
 		// A call's line in the transcript, while it runs and after.
 		cardSearching: (query: string) => `Searching the web for ${query}`,

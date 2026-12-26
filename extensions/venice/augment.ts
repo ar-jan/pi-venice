@@ -50,7 +50,6 @@ export const AUGMENT_ANNOTATIONS: ToolAnnotations = {
 	openWorldHint: true,
 };
 
-/** Says how to add a key in Pi, unlike core's neutral NO_KEY_ERROR. */
 export const NO_VENICE_KEY_ERROR = "No Venice API key configured. Run /login venice or set VENICE_API_KEY.";
 
 /**

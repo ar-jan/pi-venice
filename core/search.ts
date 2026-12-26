@@ -37,7 +37,6 @@ export type VeniceSearchResultItem = {
 export interface VeniceSearchResponse {
 	query: string;
 	results: VeniceSearchResultItem[];
-	/** Present only when Venice reports what it billed. */
 	usage?: Usage;
 }
 

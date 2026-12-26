@@ -1,11 +1,6 @@
 /**
- * Transport for Venice's `/augment/*` endpoints (web search and scraping).
- *
- * - Key rotation follows key-rotation.ts's 402 policy (`authorizedOutsideKey`,
- *   `nextKeyOnPaymentRequired`), including resetting on exhaustion and skipping rotation when an
- *   external `Authorization` header authenticates the request. Supports both JSON and replayable
- *   `FormData` bodies (for future multipart uploads such as `/augment/text-parser`).
- * - Structured output is bounded without splitting UTF-16 surrogate pairs.
+ * Transport for Venice `/augment/*` endpoints (search and scrape): HTTP 402 key rotation
+ * (see `key-rotation.ts`), JSON/FormData bodies, and UTF-8-safe structured output truncation.
  */
 import type { ProviderEnv, ProviderHeaders } from "@earendil-works/pi-ai";
 import {

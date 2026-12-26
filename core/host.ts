@@ -1,11 +1,7 @@
 /**
- * What the shared code in this directory needs from the program it runs in.
- *
- * Pi's extension and a Pi Roam plugin each get pi-ai from their host, under different module names:
- * Pi maps `@earendil-works/pi-ai`, while Roam's build rejects that import and re-exports the same
- * functions from its own API. So nothing here imports a package at runtime (`import type` is fine;
- * test/core.test.ts checks this). The entry point passes the functions in through `setHost` before
- * it registers the provider.
+ * Host dependencies injected by the entry point via `setHost()`.
+ * Core files must not import runtime packages (only `import type`; enforced by `test/core.test.ts`)
+ * because Pi and Pi Roam expose pi-ai under different module specifiers.
  */
 import type * as PiAi from "@earendil-works/pi-ai";
 
@@ -15,9 +11,8 @@ export interface Host
 		"calculateCost" | "createAssistantMessageEventStream" | "getIdentityHeaders" | "isModelType" | "mergeHeaders"
 	> {
 	/**
-	 * Environment variables that may supply fallback keys (`VENICE_API_KEY_2`, ...) and Pi's cache
-	 * retention default. A host serving several people must not pass its own process environment here:
-	 * a request whose key ran out of balance would move on to the server owner's keys.
+	 * Env vars for fallback keys (`VENICE_API_KEY_2`, ...) and cache retention.
+	 * Multi-user hosts must pass `{}` so requests never fall back to the server owner's keys.
 	 */
 	env: Readonly<Record<string, string | undefined>>;
 	/** Checks edit inputs locally before upload. Without it, only Venice checks their dimensions. */

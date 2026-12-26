@@ -1,6 +1,6 @@
 /**
- * `value` with `key` taken out of every string. Errors stay in the conversation, and a server may echo
- * the key in one. Pi Roam cleans them for its built-in providers only.
+ * Recursively redact `key` from strings in `value`.
+ * Needed because Pi Roam only scrubs built-in providers' errors.
  */
 export function withoutKey<T>(value: T, key: string | undefined): T {
 	if (!key) return value;

@@ -1,6 +1,6 @@
 /**
  * One Venice provider on the server: its key in Secrets, its saved model list, and the refresh loop.
- * For this plugin's server code only: it checks no caller, the kind's ticks do.
+ * Internal to this plugin's server facet; callers are authorized by VeniceProvider's ticks.
  */
 import {
 	arr,
@@ -82,9 +82,9 @@ export const Account = venicePlugin.local("account", {
 		definitions: method(obj({}), arr(unknown())),
 		baseUrl: str(),
 		setBaseUrl: method(obj({ baseUrl: str() }), str()),
-		/** Refuses unless `baseUrl` is the address now: asked before a finished sign-in for it is spent. */
+		/** Fails unless `baseUrl` matches the current address; checked before consuming a sign-in attempt. */
 		checkAddress: method(obj({ baseUrl: str() }), nul()),
-		/** Uses the saved key `token` from now on, entered for `baseUrl`; refused, and removed, if that isn't the address now. */
+		/** Activates the saved key `token` for `baseUrl`; rejects and deletes the secret if `baseUrl` no longer matches. */
 		select: method(obj({ token: str(), baseUrl: str() }), nul()),
 		authorize: method(obj({}), RequestAuth),
 		refresh: method(obj({}), nul()),
@@ -123,12 +123,10 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 			let generation = 0;
 			let savedGen = 0;
 
-			/** The active key and the address it was entered for, or none until someone signs in. */
 			const selected = () => {
 				const current = login.value.value;
 				return current.token === "" ? undefined : current;
 			};
-			/** Removes a key nobody uses; one left behind goes when the account next starts. */
 			const forget = async (token: string, ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
 				if (token !== "") await secrets.remove({ thing: provider, token }, ctx).catch(() => {});
 			};
@@ -151,8 +149,7 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 					plan();
 					throw needsKey();
 				}
-				// Once another key or address took over, this list and its failure say nothing about the provider, and the
-				// schedule is the new one's.
+				// Abort updating state/schedule if the key or gateway changed while this refresh was in flight.
 				const gen = generation;
 				const replaced = () => gen !== generation || selected()?.token !== used.token;
 				const baseUrl = endpointOf(used.baseUrl);
@@ -192,7 +189,7 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 					throw error;
 				}
 			};
-			// A person's Refresh and the loop's take turns.
+			// Serialize manual and scheduled refreshes.
 			let last: Promise<unknown> = Promise.resolve();
 			const refresh = (ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
 				const next = last.then(() => refreshOnce(ctx));
@@ -210,14 +207,13 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 				const changed = token !== undefined && token !== value.token;
 				if (changed) failure.set(null);
 				token = value.token;
-				// A new key's list is due at once (its account may offer others); none at all pauses the loop.
+				// Refresh immediately on a new key (different accounts may expose different models); pause when signed out.
 				if (changed && value.token !== "") schedule.dueAt(0);
 				else plan();
 			});
 			self.open(
 				async (ctx) => {
-					// A sign-in cut off between saving its key and selecting it leaves a key nobody uses, and so does a
-					// dropped one that couldn't be removed.
+					// Prune orphaned secrets left by interrupted sign-ins or failed removals.
 					const current = selected();
 					await secrets.keepOnly({ thing: provider, tokens: current === undefined ? [] : [current.token] }, ctx);
 				},
@@ -332,7 +328,7 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 				},
 			};
 		},
-		// `authorize` answers the API key.
+		// Untraced because `authorize` returns the raw API key.
 		{ untraced: true },
 	);
 }

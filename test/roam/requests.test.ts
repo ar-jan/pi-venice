@@ -7,7 +7,7 @@ import { builtInPlugin, ids, ROOT_CONVERSATION, within } from "@earendil-works/p
 import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { VeniceProviderId } from "../../roam/contract.ts";
 import { withoutKey } from "../../roam/redact.ts";
-import { json, KEY, machineWorld, makeProvider, PNG, ready, type VeniceRequest, type World } from "./world.ts";
+import { json, KEY, machineWorld, makeProvider, ONE_PIXEL_PNG, ready, type VeniceRequest, type World } from "./world.ts";
 
 function chatStream(cost: number): Response {
 	const chunk = (body: object) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", ...body })}\n\n`;
@@ -71,13 +71,13 @@ describe("requests to Venice from a session", () => {
 	it("generates an image with the built-in tool and saves it on the session's machine", async () => {
 		await answering(
 			({ path }) =>
-				path === "image/generate" ? new Response(PNG, { headers: { "content-type": "image/png" } }) : undefined,
+				path === "image/generate" ? new Response(ONE_PIXEL_PNG, { headers: { "content-type": "image/png" } }) : undefined,
 			async () => {
 				const made = await w.script(
 					generate('model: "z-image-turbo", input: [{ type: "text", text: "a dot" }], aspectRatio: "16:9"'),
 				);
 				assert.equal(made.stop, "stop", made.error);
-				assert.deepEqual(await readFile(made.images[0].path), PNG);
+				assert.deepEqual(await readFile(made.images[0].path), ONE_PIXEL_PNG);
 				const { body, key } = w.venice.last("image/generate")!;
 				assert.equal(key, KEY);
 				assert.deepEqual([body.model, body.width, body.height], ["z-image-turbo", 1280, 720]);
@@ -88,12 +88,12 @@ describe("requests to Venice from a session", () => {
 	it("edits an image a script passes on", async () => {
 		await answering(
 			({ path }) =>
-				path === "image/edit" ? new Response(PNG, { headers: { "content-type": "image/png" } }) : undefined,
+				path === "image/edit" ? new Response(ONE_PIXEL_PNG, { headers: { "content-type": "image/png" } }) : undefined,
 			async () => {
-				const input = `[{ type: "image", mimeType: "image/png", data: "${PNG.toString("base64")}" }, { type: "text", text: "redder" }]`;
+				const input = `[{ type: "image", mimeType: "image/png", data: "${ONE_PIXEL_PNG.toString("base64")}" }, { type: "text", text: "redder" }]`;
 				const made = await w.script(generate(`model: "fancy-edit", input: ${input}`));
 				assert.equal(made.stop, "stop", made.error);
-				assert.equal(w.venice.last("image/edit")!.body.image, `data:image/png;base64,${PNG.toString("base64")}`);
+				assert.equal(w.venice.last("image/edit")!.body.image, `data:image/png;base64,${ONE_PIXEL_PNG.toString("base64")}`);
 			},
 		);
 	});

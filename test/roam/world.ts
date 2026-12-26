@@ -30,8 +30,8 @@ const VENICE = "https://api.venice.ai/api/v1/";
 export const KEY = "venice-test-key";
 
 /**
- * The plugin copied out of this checkout: here it lies above the Pi Roam in node_modules, whose own files the build
- * then takes for the plugin's.
+ * Copy the plugin outside the repo so Pi Roam's plugin builder doesn't treat
+ * `node_modules/@earendil-works/pi-roam` as plugin source.
  */
 export async function pluginCopy(): Promise<{ readonly dir: string; remove(): Promise<void> }> {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "pi-venice-roam-")));
@@ -104,20 +104,19 @@ export const CATALOG: Readonly<Record<string, unknown[]>> = {
 
 export const json = (body: unknown, status = 200) => Response.json(body, { status });
 
-/** One pixel. */
-export const PNG = Buffer.from(
+export const ONE_PIXEL_PNG = Buffer.from(
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
 	"base64",
 );
 
-/** Answers this process's requests to Venice (the test server and its worker run in it); others go out as usual. */
+/** Intercepts this process's requests to Venice (shared by the test server and worker); other requests pass through. */
 export class FakeVenice {
 	readonly requests: VeniceRequest[] = [];
-	/** Addresses it answers, its own path relative to each. */
+	/** Base URLs to intercept; request paths are recorded relative to the matching base. */
 	readonly bases = new Set<string>([VENICE]);
-	/** Asked first; `undefined` falls through to the model lists. */
+	/** Custom handler checked first; returning `undefined` falls through to default catalog responses. */
 	answer: Answer = () => undefined;
-	/** Waited for before a request is answered: holds one back. */
+	/** Optional gate awaited before responding, to pause in-flight requests. */
 	before: (request: VeniceRequest) => Promise<void> = async () => {};
 	readonly #real = globalThis.fetch;
 
@@ -265,7 +264,7 @@ export async function machineWorld(
 		else process.env.HOME = home;
 		await rm(folder, { recursive: true, force: true });
 	};
-	// The uploads folder is below the home folder.
+	// Point HOME at the temp folder so session uploads stay isolated.
 	process.env.HOME = folder;
 	try {
 		const beside = [...(options.beside ?? []), builtInPlugin("providers"), builtInPlugin("environments")];

@@ -46,7 +46,7 @@ function cleaned(stream: AssistantMessageEventStream, key: string | undefined): 
 
 export async function veniceRequests(): Promise<Provider> {
 	const chat = withVeniceRequestDefaults(openAICompletionsApi(), clampThinkingLevel);
-	// Pi Roam's worker API has no System One client of its own; pi-ai's TypeSafe provider is one, for any base URL.
+	// Pi Roam doesn't expose a System One client directly; reuse pi-ai's TypeSafe provider (which honors model.baseUrl).
 	const systemOne = await loadProvider("typesafe");
 	return {
 		id: VENICE_PROVIDER_ID,

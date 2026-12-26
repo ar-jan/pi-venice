@@ -1,4 +1,4 @@
-/** Give the shared code in core/ Pi's functions and environment. Imported for its side effect. */
+/** Register Pi's runtime helpers and `process.env` with `core/`. Imported for its side effect. */
 import {
 	calculateCost,
 	createAssistantMessageEventStream,

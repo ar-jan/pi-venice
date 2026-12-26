@@ -22,24 +22,24 @@ export const VeniceProvider = venicePlugin.thing("provider", {
 	state: { baseUrl: str() },
 	methods: {
 		/**
-		 * Sets the gateway address requests go to (`http://127.0.0.1:8787/api/v1`), or `null` for Venice's own.
-		 * A different address needs its own key: the stored one is dropped and someone signs in again.
+		 * Sets the gateway URL (`http://127.0.0.1:8787/api/v1`), or `null` for Venice's default.
+		 * Changing the URL clears the stored key so the user can sign in again for the new endpoint.
 		 */
 		setBaseUrl: method(obj({ baseUrl: union([str({ max: 2000 }), nul()]) }), str()),
 		/**
-		 * The caller's finished sign-in replaces the key, entered for address `baseUrl` (as the `baseUrl` state had it):
-		 * refused when the provider uses another one by now. `signInAgain` is this for Venice's own address.
+		 * Replace the API key using a completed sign-in attempt bound to `baseUrl`.
+		 * Fails if the provider's `baseUrl` has changed. (`signInAgain` is the default-endpoint equivalent.)
 		 */
 		signInAt: method(obj({ attempt: AttemptId, baseUrl: str({ max: 2000 }) })),
 		/**
-		 * Its image models' definitions but their address, with Venice's prices and options: Pi Roam's own lists leave
-		 * those out.
+		 * Image model definitions with Venice pricing and options (omitting `baseUrl`),
+		 * which Pi Roam's standard catalog strips.
 		 */
 		imageModels: method(obj({}), arr(unknown())),
 	},
 	ticks: {
-		// All Admin's: the address may be internal. Where someone's next key goes is a person's decision, so an agent
-		// with Admin sees the address and asks a person to change it.
+		// Admin-only because the gateway URL may be internal. Only humans can change it or sign in;
+		// admin agents get read-only access.
 		configure: { label: messages.message("tickConfigure"), for: "people", gives: ["baseUrl", "setBaseUrl"] },
 		signIn: { label: messages.message("tickSignIn"), for: "people", gives: ["baseUrl", "signInAt"] },
 		view: { label: messages.message("tickView"), for: "agents", gives: ["baseUrl"] },
@@ -51,7 +51,7 @@ export const VeniceProvider = venicePlugin.thing("provider", {
 export type VeniceProviderId = IdOf<typeof VeniceProvider>;
 export const VeniceProviderId = str<VeniceProviderId>();
 
-/** In the order Settings shows them. */
+/** Display order in Settings. */
 export const VENICE_TOOLS = ["search", "scrape", "image", "image_models"] as const;
 export const VENICE_TOOLS_NAME = "Venice tools";
 

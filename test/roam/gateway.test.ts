@@ -9,7 +9,7 @@ import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Account } from "../../roam/account.ts";
 import { baseUrlOf, endpointOf } from "../../roam/base-url.ts";
 import { VeniceProvider, type VeniceProviderId } from "../../roam/contract.ts";
-import { json, KEY, machineWorld, makeProvider, PNG, ready, type World, world } from "./world.ts";
+import { json, KEY, machineWorld, makeProvider, ONE_PIXEL_PNG, ready, type World, world } from "./world.ts";
 
 const GATEWAY = "http://127.0.0.1:8787/api/v1";
 const OLD = KEY;
@@ -79,7 +79,7 @@ describe("a provider's gateway address", () => {
 		);
 		const start = w.venice.requests.length;
 		w.venice.answer = ({ path }) => {
-			if (path === "image/generate") return new Response(PNG, { headers: { "content-type": "image/png" } });
+			if (path === "image/generate") return new Response(ONE_PIXEL_PNG, { headers: { "content-type": "image/png" } });
 			if (path === "augment/search") return json({ query: "x", results: [] });
 			return undefined;
 		};

@@ -1,4 +1,4 @@
-/** Image files on the machine a conversation works on. */
+/** Read and save image files in a session's execution environment. */
 import { randomBytes } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv, ImageContent } from "@earendil-works/pi-roam/v1/worker";
@@ -66,7 +66,7 @@ export async function readImages(
 /** Where a call's images go: named files, or the session's uploads folder. */
 export type Destination = { readonly format: ImageFormat; readonly paths?: readonly string[] };
 
-/** Settles what can go wrong with `outputPath` before anything is paid for; writes nothing. */
+/** Validate `outputPath` and check for existing files before making a billed request. */
 export async function planOutput(
 	env: ExecutionEnv,
 	outputPath: string | undefined,
@@ -106,8 +106,8 @@ async function writeNew(env: ExecutionEnv, path: string, image: ImageContent, up
 }
 
 /**
- * Writes paid images to their destination, or else to the session's folder in `uploads()`. Never throws for a file: the
- * images are paid for, and the caller still has them.
+ * Save generated images to `paths` (falling back to the session's uploads folder).
+ * Never throws on write errors so already-billed images are still returned.
  */
 export async function saveImages(
 	env: ExecutionEnv,

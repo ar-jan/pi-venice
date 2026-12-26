@@ -67,7 +67,7 @@ export function fallbackIndex(name: string): number | undefined {
 const PAYMENT_REQUIRED = 402;
 
 /**
- * Fallback keys in index order. A provider-scoped value (auth.json `env`) wins over the process
+ * Fallback keys in index order. A provider-scoped value (auth.json `env`) wins over the host
  * environment for the same index; each value may be a comma- or whitespace-separated list.
  */
 function fallbackKeys(env: ProviderEnv | undefined): string[] {
@@ -88,7 +88,7 @@ function fallbackKeys(env: ProviderEnv | undefined): string[] {
 		);
 }
 
-/** The next free `VENICE_API_KEY_N` index, considering auth.json env and the process env. */
+/** The next free `VENICE_API_KEY_N` index, considering auth.json env and the host env. */
 export function nextFallbackIndex(env: ProviderEnv | undefined): number {
 	const used = new Set<number>();
 	for (const source of [env, host().env]) {

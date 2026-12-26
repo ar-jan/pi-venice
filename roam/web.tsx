@@ -64,7 +64,6 @@ export function VeniceMake({ onState, blocked }: MakeProps<InputOf<typeof Venice
 
 export const SETTINGS_READ = ["info", "models", "modelsRefreshedAt"] as const;
 
-/** The gateway address, for whoever may set it (a person with Admin). */
 function Gateway({ configure }: { readonly configure: Access<typeof VeniceProvider.contract, "configure"> }) {
 	const { t } = useMessages(messages);
 	const saved = useWatch(configure.baseUrl);
@@ -124,7 +123,6 @@ function Gateway({ configure }: { readonly configure: Access<typeof VeniceProvid
 	);
 }
 
-/** Enters another key, for the address shown as it is entered. */
 function SignIn({ signIn }: { readonly signIn: Access<typeof VeniceProvider.contract, "signIn"> }) {
 	const { t } = useMessages(messages);
 	const baseUrl = useWatch(signIn.baseUrl);
@@ -132,7 +130,7 @@ function SignIn({ signIn }: { readonly signIn: Access<typeof VeniceProvider.cont
 	if (baseUrl === undefined) return null;
 	return (
 		<>
-			{/* A key entered elsewhere, or before the address changed (hence the key), was not for this address. */}
+			{/* Remount via key={baseUrl} so a sign-in started for a previous gateway address cannot be reused here. */}
 			<SignInResume value="started-here">
 				<SignInForm
 					key={baseUrl}

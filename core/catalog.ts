@@ -337,7 +337,7 @@ async function fetchModelList(
 /** Lists fetched beside the chat models. One that fails keeps its cached models. */
 export type OptionalCatalog = "decision" | "image" | "inpaint";
 
-/** The parts of pi-ai's refresh context this uses, so a host can also call it without one. */
+/** Minimal subset of `RefreshModelsContext` needed by `fetchVeniceModels`. */
 export type FetchModelsContext = Pick<RefreshModelsContext, "baseUrl" | "credential" | "signal"> & {
 	stored?: { readonly models: readonly AnyModel[] };
 };

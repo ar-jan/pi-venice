@@ -3,12 +3,12 @@ import { mkdir, readdir, readFile, truncate, writeFile } from "node:fs/promises"
 import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { json, KEY, machineWorld, makeProvider, PNG, ready, type World } from "./world.ts";
+import { json, KEY, machineWorld, makeProvider, ONE_PIXEL_PNG, ready, type World } from "./world.ts";
 
 const IMAGE = "pi_venice__tools__image";
 const MODELS = "pi_venice__tools__image_models";
 
-const png = () => new Response(PNG, { headers: { "content-type": "image/png" } });
+const png = () => new Response(ONE_PIXEL_PNG, { headers: { "content-type": "image/png" } });
 /** A script making an image; its answer without the data. */
 const make = (args: object) =>
 	`const { output, ...rest } = await tools.${IMAGE}(${JSON.stringify(args)}); ` +
@@ -54,7 +54,7 @@ describe("the Venice image tools", () => {
 		assert.deepEqual(made.blocks, [["image", "image/png", true]]);
 		assert.ok(made.images[0].path.startsWith(w.folder));
 		assert.ok(made.images[0].path.includes(`/${w.harness.session}/`));
-		assert.deepEqual(await readFile(made.images[0].path), PNG);
+		assert.deepEqual(await readFile(made.images[0].path), ONE_PIXEL_PNG);
 		assert.equal(made.estimatedCostUsd, 0.01);
 		assert.deepEqual(sent().map(({ key, body }) => [key, body.model, body.format]), [[KEY, "z-image-turbo", "webp"]]);
 	});
@@ -84,7 +84,7 @@ describe("the Venice image tools", () => {
 	});
 
 	it("save each variant to a file of its own", async () => {
-		const sent = images(() => json({ images: [PNG.toString("base64"), PNG.toString("base64")] }));
+		const sent = images(() => json({ images: [ONE_PIXEL_PNG.toString("base64"), ONE_PIXEL_PNG.toString("base64")] }));
 		const made = await w.script(make({ prompt: "a dot", variants: 2, output_path: "two.png" }));
 		assert.deepEqual(
 			made.images.map(({ path }: { path: string }) => path),
@@ -95,12 +95,12 @@ describe("the Venice image tools", () => {
 	});
 
 	it("edit a file of the machine", async () => {
-		await writeFile(join(w.folder, "in.png"), PNG);
+		await writeFile(join(w.folder, "in.png"), ONE_PIXEL_PNG);
 		const sent = images();
 		const made = await w.script(make({ prompt: "redder", model: "fancy-edit", images: ["@in.png"] }));
 		assert.equal(made.stopReason, "stop", made.errorMessage);
 		assert.equal(sent()[0]!.path, "image/edit");
-		assert.equal(sent()[0]!.body.image, `data:image/png;base64,${PNG.toString("base64")}`);
+		assert.equal(sent()[0]!.body.image, `data:image/png;base64,${ONE_PIXEL_PNG.toString("base64")}`);
 	});
 
 	it("refuse what can't work before paying", async () => {
@@ -162,7 +162,7 @@ describe("the Venice image tools", () => {
 		const made = await w.script(make({ prompt: "a dot", output_path: "late/dot.png" }));
 		assert.equal(made.stopReason, "stop");
 		assert.match(made.notices.join("\n"), /already exists/);
-		assert.deepEqual(await readFile(made.images[0].path), PNG);
+		assert.deepEqual(await readFile(made.images[0].path), ONE_PIXEL_PNG);
 		assert.equal(await readFile(target, "utf8"), "theirs");
 		assert.deepEqual(await readdir(join(w.folder, "late")), ["dot.png"]);
 	});

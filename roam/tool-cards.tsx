@@ -14,7 +14,10 @@ import { messages } from "./messages.ts";
 
 type Verb = "Searching" | "Searched" | "Reading" | "Read" | "Generating" | "Generated" | "Listing" | "Listed";
 
-/** A card placing the call's argument `argument`; without words for one, since arguments are the model's, unchecked. */
+/**
+ * Build a transcript card using `call.args[argument]` when present and non-empty
+ * (falls back to a generic label since model arguments are untrusted).
+ */
 function card(argument: string, running: Verb, done: Verb): ToolCard {
 	const label = (call: CardCall, verb: Verb): Label => {
 		const value = call.args.kind === "object" ? call.args.value[argument] : undefined;

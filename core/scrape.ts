@@ -11,7 +11,6 @@ export interface VeniceScrapeResponse {
 	url: string;
 	/** The page as markdown, without control characters. Not truncated. */
 	content: string;
-	/** Present only when Venice reports what it billed. */
 	usage?: Usage;
 }
 

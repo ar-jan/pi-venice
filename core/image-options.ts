@@ -16,7 +16,7 @@ export const MIME_FORMATS: Readonly<Record<string, ImageFormat>> = {
 	"image/jpeg": "jpeg",
 };
 
-/** The format a file name asks for, on any machine's paths. */
+/** Infer image format from a POSIX or Windows file path extension. */
 export function formatOfPath(path: string): ImageFormat | undefined {
 	const extension = /[^\\/]\.(\w+)$/.exec(path)?.[1]?.toLowerCase();
 	return extension === "jpg" ? "jpeg" : IMAGE_FORMATS.find((format) => format === extension);
@@ -28,7 +28,6 @@ export interface ImageToolOptions extends Omit<VeniceImageOptions, "format" | "s
 	resolution?: string;
 }
 
-/** What a model is told of each option. */
 export const IMAGE_OPTION_HELP = {
 	prompt: "What to generate, or how to change the input images",
 	images: "Files to edit with an edit model. The first is the base, the rest are references",
@@ -48,7 +47,7 @@ export const IMAGE_OPTION_HELP = {
 	cfg_scale: "Generation only. Prompt adherence; some models ignore it",
 	style_preset: 'Generation only. Venice style such as "Watercolor" or "Film Noir"',
 	lora_strength: "Generation only, on models with LoRAs",
-	style_references: "Generation only. Files whose style to follow, on supporting models",
+	style_references: "Generation only. Reference image files for style (if supported)",
 	enable_web_search: "Generation only, on supporting models (extra charge)",
 	hide_watermark: "Generation only",
 	embed_exif_metadata: "Generation only. Store the prompt in the file",
@@ -71,7 +70,7 @@ export function imagesOptions(
 	};
 }
 
-/** The model asked for, or the default generator; `listing` names the tool that lists them, for the errors. */
+/** Resolve `requestedModel` (or default generator). `listing` is the model-list tool name used in error hints. */
 export function findImageModel(
 	models: readonly VeniceImageModel[],
 	requestedModel: string | undefined,

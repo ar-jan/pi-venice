@@ -1,7 +1,7 @@
 /**
- * Venice's image tools, behind code mode. Pi Roam's `generate_images` takes only an aspect ratio and a size, and lists
- * no prices; these add Venice's other options, input files, an output path, and the catalog's prices. Requests go
- * through the harness's models like any other, so the key stays with the provider.
+ * Venice code-mode image tools (`image`, `image_models`). Unlike Pi Roam's built-in `generate_images`,
+ * these expose Venice's full options, file I/O, and catalog prices while routing requests through
+ * Pi Roam's model access.
  */
 import {
 	agentTool,
@@ -41,12 +41,10 @@ import { planOutput, readImages, saveImages } from "./image-files.ts";
 import { venicePlugin } from "./plugin.ts";
 import { type HeldProvider, type NearestProvider, noProvider } from "./provider-access.ts";
 
-/** What the tools read of the session. */
 export type ImageToolSource = {
 	readonly nearest: NearestProvider;
 	readonly models: () => TypedModelAccess | undefined;
 	readonly session: string;
-	/** The uploads folder on the machine of an environment. */
 	readonly uploads: (env: ExecutionEnv, context: Context) => Promise<string>;
 };
 
@@ -67,7 +65,7 @@ async function imageModels(
 
 const ImageBlock = obj({ type: lit("image"), data: str(), mimeType: str() });
 
-/** The files a call wrote, for its card: a settled script's call keeps nothing else. */
+/** Extract saved image paths for the transcript card (settled scripts discard full output). */
 function writtenImages(_args: object, outcome: ToolOutcome | undefined): JsonObject {
 	const answer = outcome?.structuredOutput;
 	const images = answer !== null && typeof answer === "object" && !Array.isArray(answer) ? answer.images : undefined;
@@ -78,12 +76,12 @@ function image(source: ImageToolSource) {
 	return defineTool({
 		name: agentTool(VeniceTools.name, "image"),
 		description:
-			"Generates or edits an image with Venice AI and saves it on the session's machine. Answers `{ model, output, " +
+			"Generates or edits an image with Venice AI and saves it on the session's machine. Returns `{ model, output, " +
 			"images: [{ path?, mimeType }], notices, estimatedCostUsd?, stopReason, errorMessage? }`: show each block of " +
-			"`output` with `image(block)` and never print its `data`. A failure is no throw: check `stopReason`. Billed, " +
-			`about $0.01 to $1 an image by model, resolution and quality: choose with \`${LISTING}\` (free) unless the ` +
-			"default model will do. Options the model lacks are refused before any charge. Don't repeat a failed or timed " +
-			"out call without telling the person: it may have been charged. Can take minutes (`timeout_ms`).",
+			"`output` with `image(block)` and never print its `data`. Failures do not throw; check `stopReason`. Billed " +
+			`(~$0.01–$1 per image depending on model, resolution, and quality). Use \`${LISTING}\` (free) to pick a ` +
+			"model unless the default suffices. Unsupported options are rejected before billing. Don't repeat a failed or " +
+			"timed-out call without telling the user: it may have been charged. Can take minutes (`timeout_ms`).",
 		parameters: obj({
 			prompt: described(str({ min: 1 }), HELP.prompt),
 			model: opt(described(str(), `From \`${LISTING}\`. Default: ${DEFAULT_IMAGE_MODEL}; required with \`images\`.`)),
@@ -135,7 +133,7 @@ function image(source: ImageToolSource) {
 			if (env === undefined) {
 				throw new PluginError(
 					venicePlugin.id("no-machine"),
-					"venice: images are saved on the machine the conversation works on, and it works on none",
+					"venice: image tools require a session execution environment to save files",
 				);
 			}
 			const { held, models } = await imageModels(source, context);
@@ -196,9 +194,9 @@ function listing(source: ImageToolSource) {
 	return defineTool({
 		name: LISTING,
 		description:
-			"Lists Venice's image models with their prices in USD. Free. `price` is per image, by resolution where the model " +
-			"has them; a range runs from the lowest quality to the default one. `options` has the catalog's sizes, qualities, " +
-			"limits and every price. There are many: give a `query`, or return only the fields you need.",
+			"Lists Venice's image models with their prices in USD (free). `price` is per image, by resolution where " +
+			"supported; a range shows lowest-to-default quality. `options` has the catalog's sizes, qualities, limits, " +
+			"and full pricing. Pass `query` to filter, or return only the fields you need.",
 		parameters: obj({
 			operation: opt(oneOf("generate", "edit")),
 			query: opt(described(str({ max: 200 }), HELP.query)),

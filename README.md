@@ -2,7 +2,7 @@
 
 [Venice AI](https://venice.ai) provider for [Pi](https://github.com/earendil-works/pi) and Pi Roam.
 
-The rest of this page is about Pi. For Pi Roam, see [below](#pi-roam).
+Sections below cover Pi; see [Pi Roam](#pi-roam) for the Pi Roam plugin.
 
 ## Install
 
@@ -40,22 +40,19 @@ pi -p /venice-refresh-models
 
 ## Pi Roam
 
-The same repository is a Pi Roam plugin (Pi Roam 1.12.0 or later):
+This repository also ships a Pi Roam plugin (Pi Roam 1.12.0 or later):
 
 ```bash
 pi-roam plugin install git:github.com/ar-jan/pi-venice
 ```
 
-Then add **Venice AI** in a place's Settings with an API key. Chat models appear in the model picker; image and
-decision models work through Pi Roam's own model tools. Agents also get web search, scraping and an image tool with
-Venice's own options, which start **on** and are billed per call; switch them off under **Venice tools**. See the
-[plugin's README](roam/README.md).
+Add **Venice AI** in a place's Settings with an API key. Chat models appear in the model picker; image and
+decision models work through Pi Roam's model tools. Agents also get web search, page scraping, and an image
+tool with Venice-specific options, enabled by default and billed per call; toggle them under **Venice tools**.
+See the [plugin README](roam/README.md) for full details, including custom gateway URLs.
 
-It shares no configuration with Pi: keys, `models.json` settings and `VENICE_API_KEY` variables are not read, and key
-rotation and per-model `venice_parameters` are not available there. A provider has its own **gateway address** under
-Advanced in its Settings: any http(s) base, such as a local proxy at `http://127.0.0.1:8787/api/v1`, gets the model
-list, chat, images and the Venice tools. A new address needs its own key: saving one drops the key stored for the old
-address, and someone signs in again.
+Configuration is separate from Pi: `models.json`, `VENICE_API_KEY`, key rotation, and per-model
+`venice_parameters` are not used.
 
 ## Docs
 
@@ -79,16 +76,17 @@ npm run check            # both
 npm run check:roam       # the Pi Roam plugin: types, manifest and tests (Node 26.15.1+, and Chrome or Chromium)
 ```
 
-`core/` holds the code that talks to Venice: catalog, requests, key rotation, usage, images, search and
-scraping. It has no runtime dependency on Pi, so that the Pi Roam plugin can share it; Pi's functions are
-passed in through `setHost()`. `extensions/venice/` holds what is specific to Pi: login, commands, tools
-and their rendering. `roam/` is the Pi Roam plugin.
+`core/` holds the shared Venice client (catalog, requests, key rotation, usage, images, search, and
+scraping). It has no runtime dependency on Pi; each host supplies runtime helpers via `setHost()`.
+`extensions/venice/` contains the Pi extension (login, commands, tools, and TUI rendering), and `roam/`
+contains the Pi Roam plugin.
 
 The integration tests use a local chat endpoint and mocked Venice responses, including when
 running tools through Pi's codemode sandbox. They require no Venice API key.
 
-CI runs `npm run check` against the minimum supported Pi version and the version in the lockfile.
-A non-blocking job also checks the latest release, and another runs `npm run check:roam`. To update the development target:
+CI runs `npm run check` against the minimum supported Pi version and the version in the lockfile, plus
+`npm run check:roam` for the Pi Roam plugin. A separate non-blocking job also checks the latest Pi release.
+To update the development target:
 
 ```bash
 npm install -D @earendil-works/pi-ai@latest @earendil-works/pi-coding-agent@latest @earendil-works/pi-tui@latest
