@@ -3,6 +3,7 @@
   "name": "pi-venice",
   "version": "0.1.0",
   "title": "Venice AI",
-  "description": "Venice AI provider for Pi and Pi Roam",
+  "description": "Venice AI model provider with a live catalog of chat, image, and decision models, custom gateway support, and web search, page scraping, and image generation tools.",
+  "icon": "neurology",
   "requires": ["pi.auth", "pi.environments", "pi.harness", "pi.providers", "pi.secrets", "pi.transcript"]
 }

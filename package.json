@@ -1,12 +1,23 @@
 {
   "name": "pi-venice",
   "version": "0.1.0",
-  "description": "Venice AI provider for Pi and Pi Roam",
+  "description": "Venice AI model provider with a live catalog of chat, image, and decision models, custom gateway support, and web search, page scraping, and image generation tools.",
   "type": "module",
+  "homepage": "https://github.com/ar-jan/pi-venice#readme",
+  "bugs": {
+    "url": "https://github.com/ar-jan/pi-venice/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ar-jan/pi-venice.git"
+  },
   "keywords": [
     "pi-package",
     "pi-roam-plugin"
   ],
+  "exports": {
+    "./contract": "./roam/contract.ts"
+  },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc --noEmit -p .",
