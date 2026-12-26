@@ -50,10 +50,9 @@ import type {
 	StreamOptions,
 	TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { host } from "./host.ts";
 import { observeUsage, type UsageObservation, withVeniceUsage } from "./usage.ts";
 import { isPlainObject } from "./wire.ts";
-
-export { applyVeniceCacheWriteUsage, applyVeniceReportedCost, withVeniceUsage } from "./usage.ts";
 
 /** Venice keeps the first 64 characters, like OpenAI. */
 const PROMPT_CACHE_KEY_MAX_LENGTH = 64;
@@ -91,7 +90,7 @@ export interface VeniceRequestContext {
 /** Same resolution as pi's adapters: explicit option, then PI_CACHE_RETENTION=long, else short. */
 function resolveCacheRetention(context: VeniceRequestContext): "none" | "short" | "long" {
 	if (context.cacheRetention) return context.cacheRetention;
-	const fromEnv = context.env?.PI_CACHE_RETENTION || process.env.PI_CACHE_RETENTION;
+	const fromEnv = context.env?.PI_CACHE_RETENTION || host().env.PI_CACHE_RETENTION;
 	return fromEnv === "long" ? "long" : "short";
 }
 

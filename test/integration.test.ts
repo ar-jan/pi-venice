@@ -24,8 +24,8 @@ import type {
 	Usage,
 } from "@earendil-works/pi-ai";
 import { ModelRegistry, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { Keyring } from "../core/key-rotation.ts";
 import { createVeniceProvider, toPiModel, veniceApi } from "../extensions/venice/index.ts";
-import { Keyring } from "../extensions/venice/keyring.ts";
 
 // =============================================================================
 // Mock Venice server

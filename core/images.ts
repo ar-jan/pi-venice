@@ -1,18 +1,16 @@
 /** Native Venice image generation and editing: catalog metadata, request validation, pricing, and binary transport. */
-import {
-	getIdentityHeaders,
-	mergeHeaders,
-	type AssistantImages,
-	type ImageApi,
-	type ImageContent,
-	type ImageModel,
-	type ImagesContext,
-	type ImagesOptions,
-	type ProviderImages,
-	type Usage,
+import type {
+	AssistantImages,
+	ImageApi,
+	ImageContent,
+	ImageModel,
+	ImagesContext,
+	ImagesOptions,
+	ProviderImages,
+	Usage,
 } from "@earendil-works/pi-ai";
-import { getImageDimensions } from "@earendil-works/pi-tui";
-import { type Keyring, runWithKeyRotation } from "./keyring.ts";
+import { host } from "./host.ts";
+import { type Keyring, runWithKeyRotation } from "./key-rotation.ts";
 import { emptyUsage } from "./usage.ts";
 import { cleanText, isPlainObject, parseVeniceError, singleLine } from "./wire.ts";
 
@@ -25,6 +23,10 @@ export const MAX_PIXEL_GRID_SIDE = 1280;
 
 const MULTI_EDIT_MAX_BYTES = 32 * 1024 * 1024;
 const MULTI_EDIT_TOO_LARGE = "Multi-edit requests must be under 32 MiB, including base64 data";
+
+export function checkMultiEditSize(bytes: number): void {
+	if (bytes >= MULTI_EDIT_MAX_BYTES) throw new Error(MULTI_EDIT_TOO_LARGE);
+}
 
 interface Price {
 	usd?: number;
@@ -192,7 +194,11 @@ const VENICE_OPTIONS: Record<keyof VeniceImageOptions, { scope: "shared" | "gene
 	embed_exif_metadata: { scope: "generate", check: isBoolean },
 };
 
-type Lookup = (id: string) => VeniceImageModel | undefined;
+export type ImageModelLookup = (
+	id: string,
+	model: VeniceImageModel,
+	signal?: AbortSignal,
+) => VeniceImageModel | undefined | Promise<VeniceImageModel | undefined>;
 
 // =============================================================================
 // Catalog metadata
@@ -283,7 +289,7 @@ function inputImage({ data, mimeType }: ImageContent): string {
 		throw new Error("Expected a base64 PNG, JPEG, WebP or GIF input image");
 	}
 	if (Buffer.byteLength(data, "base64") >= MAX_INPUT_IMAGE_BYTES) throw new Error("Each edit image must be under 25 MB");
-	const dimensions = getImageDimensions(data, mimeType);
+	const dimensions = host().getImageDimensions?.(data, mimeType);
 	if (dimensions) {
 		const pixels = dimensions.widthPx * dimensions.heightPx;
 		if (pixels < 16_384 || pixels > 33_177_600) {
@@ -365,7 +371,7 @@ function veniceOptions(model: VeniceImageModel, options: ImagesOptions): VeniceI
 		validated.style_references?.length;
 	if (!needsFeatures) return validated;
 	const features = info.features;
-	if (!features) throw new Error("The cached model catalog predates this option; run /venice-refresh-models");
+	if (!features) throw new Error("The saved model list predates this option; refresh the Venice models");
 	if (validated.quality !== undefined && !features.qualities?.includes(validated.quality)) {
 		throw new Error(
 			`${model.id} does not support quality ${validated.quality}; ${features.qualities?.join(", ") ?? "omit quality"}`,
@@ -382,19 +388,31 @@ function veniceOptions(model: VeniceImageModel, options: ImagesOptions): VeniceI
 			features.maxSteps ? `${model.id} accepts at most ${features.maxSteps} steps` : `${model.id} does not support steps`,
 		);
 	}
-	if (validated.style_references?.length) {
-		const support = features.styleReferences;
-		if (!support) throw new Error(`${model.id} does not support style_references`);
-		if (validated.style_references.length > support.max) {
-			throw new Error(`${model.id} accepts at most ${support.max} style_references`);
-		}
-		for (const { strength } of validated.style_references) {
-			if (strength !== undefined && !support.strength) {
-				throw new Error(`${model.id} does not support style reference strength`);
-			}
-		}
-	}
+	if (validated.style_references) checkStyleInputs(model, validated.style_references);
 	return validated;
+}
+
+/** Also checked by file-based tools before reading any input data. */
+export function checkStyleInputs(model: VeniceImageModel, references: readonly { strength?: number }[]): void {
+	if (!references.length) return;
+	if (model.api === EDIT_API) throw new Error("style_references is not available for edits");
+	if (!model.venice) return;
+	const support = model.venice.features?.styleReferences;
+	if (!support) throw new Error(`${model.id} does not support style_references`);
+	if (references.length > support.max) throw new Error(`${model.id} accepts at most ${support.max} style_references`);
+	if (!support.strength && references.some(({ strength }) => strength !== undefined)) {
+		throw new Error(`${model.id} does not support style reference strength`);
+	}
+}
+
+export function checkImageInputs(model: VeniceImageModel, count: number): void {
+	if (model.api === GENERATE_API) {
+		if (count) throw new Error(`${model.id} generates from text only; choose an edit model for images`);
+		return;
+	}
+	if (!count) throw new Error(`${model.id} requires an input image`);
+	const max = model.inputLimits?.images?.maxPerRequest;
+	if (max && count > max) throw new Error(`${model.id} accepts at most ${max} input images`);
 }
 
 /** Explicit dimensions: exact on pixel-sized models, a ratio and tier hint on the others. */
@@ -420,8 +438,8 @@ export function buildImageRequest(model: VeniceImageModel, context: ImagesContex
 	const limit = model.venice?.maxPromptLength;
 	if (limit && Array.from(prompt).length > limit) throw new Error(`${model.id} accepts at most ${limit} prompt characters`);
 	const { format = "webp", variants, negative_prompt, ...extra } = veniceOptions(model, options);
+	checkImageInputs(model, inputs.length);
 	if (model.api === GENERATE_API) {
-		if (inputs.length) throw new Error(`${model.id} generates from text only; choose an edit model for images`);
 		if (limit && negative_prompt && Array.from(negative_prompt).length > limit) {
 			throw new Error(`${model.id} accepts at most ${limit} negative_prompt characters`);
 		}
@@ -438,18 +456,13 @@ export function buildImageRequest(model: VeniceImageModel, context: ImagesContex
 			},
 		};
 	}
-	if (!inputs.length) throw new Error(`${model.id} requires an input image`);
-	const max = model.inputLimits?.images?.maxPerRequest;
-	if (max && inputs.length > max) throw new Error(`${model.id} accepts at most ${max} input images`);
 	const edit = { prompt, output_format: format, ...extra, ...shape(model, inputs.length, options) };
 	// Only multi-edit accepts a quality; it also takes a single image.
 	if (inputs.length === 1 && extra.quality === undefined) {
 		return { path: "image/edit", body: { model: model.id, image: inputImage(inputs[0]), ...edit } };
 	}
 	// Don't build a potentially huge body from many inputs only to reject it after JSON encoding.
-	if (inputs.reduce((bytes, image) => bytes + (typeof image.data === "string" ? image.data.length : 0), 0) >= MULTI_EDIT_MAX_BYTES) {
-		throw new Error(MULTI_EDIT_TOO_LARGE);
-	}
+	checkMultiEditSize(inputs.reduce((bytes, image) => bytes + (typeof image.data === "string" ? image.data.length : 0), 0));
 	return { path: "image/multi-edit", body: { modelId: model.id, images: inputs.map(inputImage), ...edit } };
 }
 
@@ -649,7 +662,7 @@ function isValidImage(bytes: Buffer, mimeType: (typeof IMAGE_TYPES)[number]): bo
 }
 
 function requestHeaders(model: VeniceImageModel, options: ImagesOptions): Headers {
-	const headers = new Headers({ ...getIdentityHeaders(model, options.identity), "content-type": "application/json" });
+	const headers = new Headers({ ...host().getIdentityHeaders(model, options.identity), "content-type": "application/json" });
 	if (options.apiKey) headers.set("authorization", `Bearer ${options.apiKey}`);
 	for (const [name, value] of Object.entries(options.headers ?? {})) {
 		if (value === null) headers.delete(name);
@@ -696,16 +709,17 @@ function decodeHeader(value: string): string {
 	}
 }
 
-function resolveServedModel(
+async function resolveServedModel(
 	headers: Headers,
 	model: VeniceImageModel,
-	lookup: Lookup,
-): { served: string; priced: VeniceImageModel | undefined } {
+	lookup: ImageModelLookup,
+	signal?: AbortSignal,
+): Promise<{ served: string; priced: VeniceImageModel | undefined }> {
 	// A scheduled model advertises its successor too, but only a retired model is remapped.
 	const replacement = header(headers, "x-venice-deprecated-replacement");
 	const remapped = header(headers, "x-venice-deprecated") === "true" && !headers.has("sunset") && !headers.has("deprecation");
 	const served = header(headers, "x-venice-model-id") ?? (remapped ? replacement : undefined) ?? model.id;
-	return { served, priced: served === model.id ? model : lookup(served) };
+	return { served, priced: served === model.id ? model : await lookup(served, model, signal) };
 }
 
 /** Price from the payload actually sent (a provider hook can replace it), without guessing for another model. */
@@ -759,15 +773,16 @@ function appendResponseNotices(
 async function readImage(
 	response: Response,
 	model: VeniceImageModel,
-	lookup: Lookup,
+	lookup: ImageModelLookup,
 	payload: unknown,
+	signal?: AbortSignal,
 ): Promise<AssistantImages> {
 	const result = baseResult(model);
 	const headers = response.headers;
 	const id = header(headers, "x-inference-request-id") ?? header(headers, "x-request-id");
 	if (id) result.responseId = id;
 
-	const { served, priced } = resolveServedModel(headers, model, lookup);
+	const { served, priced } = await resolveServedModel(headers, model, lookup, signal);
 	const sent = isPlainObject(payload) ? payload : {};
 	const singleUsage = estimateSentUsage(priced, model.id, sent, 1);
 	if (!response.ok) {
@@ -817,7 +832,7 @@ async function readImage(
 }
 
 /** One billed request, retried only for 402 key rotation. */
-export function veniceImages(keyring: Keyring, lookup: Lookup = () => undefined): ProviderImages {
+export function veniceImages(keyring: Keyring, lookup: ImageModelLookup = () => undefined): ProviderImages {
 	return {
 		async generateImages(model, context, options = {}) {
 			try {
@@ -826,15 +841,13 @@ export function veniceImages(keyring: Keyring, lookup: Lookup = () => undefined)
 				const payload = (await options.onPayload?.(body, model)) ?? body;
 				const serialized = JSON.stringify(payload);
 				const bytes = Buffer.byteLength(serialized);
-				if (path === "image/multi-edit" && bytes >= MULTI_EDIT_MAX_BYTES) {
-					throw new Error(MULTI_EDIT_TOO_LARGE);
-				}
+				if (path === "image/multi-edit") checkMultiEditSize(bytes);
 				if (model.inputLimits?.maxRequestBytes && bytes > model.inputLimits.maxRequestBytes) {
 					throw new Error(`${path} exceeds the configured request byte limit`);
 				}
 				const timeout = AbortSignal.timeout(options.timeoutMs ?? 300_000);
 				const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-				const headers = mergeHeaders(model.headers, options.headers);
+				const headers = host().mergeHeaders(model.headers, options.headers);
 				const url = `${model.baseUrl.replace(/\/+$/, "")}/${path}`;
 				return await runWithKeyRotation<ImageModel<ImageApi>, ImagesOptions, AssistantImages>(
 					keyring, { ...options, signal, headers }, async (attempt) => {
@@ -849,7 +862,7 @@ export function veniceImages(keyring: Keyring, lookup: Lookup = () => undefined)
 						try {
 							await attempt.onResponse?.({ status: response.status, headers: Object.fromEntries(response.headers) }, model);
 							signal.throwIfAborted();
-							return await readImage(response, model, lookup, payload);
+							return await readImage(response, model, lookup, payload, signal);
 						} finally {
 							if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
 						}

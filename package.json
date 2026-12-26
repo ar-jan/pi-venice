@@ -1,31 +1,71 @@
 {
   "name": "pi-venice",
   "version": "0.1.0",
-  "description": "Venice AI provider for Pi",
+  "description": "Venice AI model provider with a live catalog of chat, image, and decision models, custom gateway support, and web search, page scraping, and image generation tools.",
   "type": "module",
+  "homepage": "https://github.com/ar-jan/pi-venice#readme",
+  "bugs": {
+    "url": "https://github.com/ar-jan/pi-venice/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ar-jan/pi-venice.git"
+  },
   "keywords": [
-    "pi-package"
+    "pi-package",
+    "pi-roam-plugin"
   ],
+  "exports": {
+    "./contract": "./roam/contract.ts"
+  },
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "typecheck": "tsc --noEmit -p .",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "typecheck:roam": "tsc -p tsconfig.roam.json",
+    "test:roam": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 test/roam/*.test.ts test/roam/*.test.tsx",
+    "check:roam": "npm run typecheck:roam && pi-roam plugin check . && npm run test:roam"
   },
   "pi": {
     "extensions": [
       "./extensions/venice/index.ts"
     ]
   },
+  "chord": {
+    "plugins": [
+      "roam"
+    ]
+  },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-roam": "^1.12.0",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-roam": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    },
+    "typebox": {
+      "optional": true
+    }
+  },
   "devDependencies": {
-    "@earendil-works/pi-ai": "^1.11.0",
-    "@earendil-works/pi-coding-agent": "^1.11.0",
-    "@earendil-works/pi-tui": "^1.11.0",
+    "@earendil-works/pi-ai": "^1.12.0",
+    "@earendil-works/pi-coding-agent": "^1.12.0",
+    "@earendil-works/pi-roam": "1.12.0",
+    "@earendil-works/pi-tui": "^1.12.0",
+    "@testing-library/dom": "^10.4.2",
     "@types/node": "^26.6.5",
     "typebox": "^1.3.27",
     "typescript": "^7.0.2"

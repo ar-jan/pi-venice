@@ -1,18 +1,17 @@
 /** Discover Venice chat, decision and image models and map their catalog entries to Pi models. */
-import {
-	type AnyModel,
-	type ClassifierModel,
-	type ProviderHeaders,
-	isModelType,
-	type Model,
-	type RefreshModelsContext,
-	type SystemOneCompat,
+import type {
+	AnyModel,
+	ClassifierModel,
+	ProviderHeaders,
+	Model,
+	RefreshModelsContext,
+	SystemOneCompat,
 } from "@earendil-works/pi-ai";
-import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
+import { host } from "./host.ts";
 import { EDIT_API, GENERATE_API, imageFields, type VeniceImageModel, type VeniceImageSpec } from "./images.ts";
-import { noteCatalogFallback } from "./refresh.ts";
 import { VENICE_MAX_IMAGES_PER_REQUEST } from "./request.ts";
 import { thinkingConfig } from "./thinking.ts";
+import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
 
 const MODELS_TIMEOUT_MS = 15_000;
 /** Leave room for publication before Pi's interactive 15-second deadline. */
@@ -327,26 +326,44 @@ async function fetchModelList(
 			signal: AbortSignal.any([signal, timeout.signal]),
 		});
 		if (!response.ok) throw new Error(`Venice model list request failed: ${response.status}`);
-		const body = (await response.json()) as { data?: unknown };
-		if (!Array.isArray(body.data)) throw new Error("Invalid Venice model list response");
+		let body: { data?: unknown };
+		try {
+			body = (await response.json()) as { data?: unknown };
+		} catch {
+			throw new Error("Invalid Venice model list response");
+		}
+		if (!Array.isArray(body?.data)) throw new Error("Invalid Venice model list response");
 		return body.data as VeniceModel[];
 	} finally {
 		clearTimeout(timer);
 	}
 }
 
-type OptionalCatalog = "decision" | "image" | "inpaint";
+/** Lists fetched beside the chat models. One that fails keeps its cached models. */
+export type OptionalCatalog = "decision" | "image" | "inpaint";
+
+/** Minimal subset of `RefreshModelsContext` needed by `fetchVeniceModels`. */
+export type FetchModelsContext = Pick<RefreshModelsContext, "baseUrl" | "credential" | "signal"> & {
+	stored?: { readonly models: readonly AnyModel[] };
+};
+
+export interface FetchModelsOptions {
+	includeDecisions: boolean;
+	/** Extra request headers; null removes a default one. */
+	headers?: ProviderHeaders;
+	/** Called when an optional list was unavailable and its cached models, if any, were kept. */
+	onFallback?(type: OptionalCatalog, hasCache: boolean): void;
+}
 
 function belongsTo(model: AnyModel, type: OptionalCatalog): boolean {
 	if (model.provider !== PROVIDER_ID) return false;
-	if (type === "decision") return isModelType(model, "classifier");
-	return isModelType(model, "image") && model.api === (type === "image" ? GENERATE_API : EDIT_API);
+	if (type === "decision") return host().isModelType(model, "classifier");
+	return host().isModelType(model, "image") && model.api === (type === "image" ? GENERATE_API : EDIT_API);
 }
 
 export async function fetchVeniceModels(
-	{ baseUrl = BASE_URL, credential, signal, stored }: RefreshModelsContext,
-	includeDecisions: boolean,
-	customHeaders?: ProviderHeaders,
+	{ baseUrl = BASE_URL, credential, signal, stored }: FetchModelsContext,
+	{ includeDecisions, headers: customHeaders, onFallback }: FetchModelsOptions,
 ): Promise<AnyModel[]> {
 	signal.throwIfAborted();
 	const headers = new Headers({ accept: "application/json" });
@@ -361,7 +378,7 @@ export async function fetchVeniceModels(
 		const models = entries.map(toPiModel).filter((model) => model !== undefined);
 		// A successful HTTP response can still be empty or have an unrecognized schema. Throw
 		// before Pi replaces a working chat catalog, even if the decision endpoint succeeded.
-		if (!models.length && stored?.models.some((model) => model.provider === PROVIDER_ID && isModelType(model, "chat"))) {
+		if (!models.length && stored?.models.some((model) => model.provider === PROVIDER_ID && host().isModelType(model, "chat"))) {
 			throw new Error("Venice returned no usable chat models");
 		}
 		return models.sort(compareModels);
@@ -383,7 +400,7 @@ export async function fetchVeniceModels(
 		} catch (error) {
 			if (optionalSignal.aborted) throw error;
 			const cached = stored?.models.filter((model) => belongsTo(model, type)) ?? [];
-			noteCatalogFallback(type, cached.length > 0);
+			onFallback?.(type, cached.length > 0);
 			return cached;
 		}
 	}

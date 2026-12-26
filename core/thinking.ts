@@ -72,7 +72,7 @@ export function thinkingConfig(id: string, caps: VeniceCapabilities): Pick<Model
 		(options.includes("none") && honorsNoneEffort(caps)) ||
 		(hasEffort && NONE_EFFORT_MODELS.has(id));
 	// Omit an unset toggle rather than emitting off: undefined, so a JSON cache round trip
-	// leaves the model structurally unchanged for /venice-refresh-models.
+	// leaves the model structurally unchanged when a refresh compares them.
 	const map: ThinkingLevelMap = {};
 	if (acceptsNone) map.off = "none";
 	else if (!DISABLE_THINKING_MODELS.has(id)) map.off = null;

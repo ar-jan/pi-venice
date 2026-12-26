@@ -1,8 +1,11 @@
 /**
  * Venice AI provider for Pi.
  *
+ * This directory holds what depends on Pi: registration, login, commands and tools. Talking to Venice
+ * is in core/, which does not import Pi at runtime (see core/host.ts).
+ *
  * - Auth: `/login venice` (saved to Pi's active credential store) or the VENICE_API_KEY environment variable.
- *   Fallback keys use numbered variables (VENICE_API_KEY_2, ...); see keyring.ts.
+ *   Fallback keys use numbered variables (VENICE_API_KEY_2, ...); see core/key-rotation.ts.
  * - Models: fetched from Venice's live catalog (`GET /models?type=text`), limited to models that
  *   support tool calling, and cached in models-store.json for offline use. E2EE-capable models are
  *   included and run in TEE-only mode: requests reach Venice as plaintext (see toPiModel).
@@ -11,15 +14,15 @@
  *   available through codemode `models.classify` and `ctx.modelRegistry.classify`. They do not appear
  *   in `/model`, and Venice accepts PNG/JPEG images only (no WebP) for them.
  * - Generation and edit models are available through models.generateImages() and
- *   ctx.modelRegistry.generateImages(). See images.ts for Venice's native binary endpoints.
+ *   ctx.modelRegistry.generateImages(). See core/images.ts for Venice's native binary endpoints.
  * - Every model name is marked "(private)" or "(anonymized)" after Venice's privacy tier, plus
  *   "TEE" for models that run in an attested enclave and "deprecated YYYY-MM-DD" when scheduled for
  *   removal.
  * - Requests disable Venice's own system prompt, carry a per-session `prompt_cache_key`, turn
  *   thinking off with `venice_parameters.disable_thinking` on the models verified to honor it, and
- *   place Claude cache breakpoints on the system prompt and the last turn (see request.ts).
+ *   place Claude cache breakpoints on the system prompt and the last turn (see core/request.ts).
  * - Usage: cache writes are moved onto `cacheWrite`, and the total cost is what Venice billed
- *   (see usage.ts).
+ *   (see core/usage.ts).
  * - `/venice-refresh-models` refetches the catalog on demand and applies it to the current model
  *   (see refresh.ts).
  * - Opt-in Venice Augment tools (`venice_scrape`, `venice_search`; see augment.ts, scrape.ts, and
@@ -42,27 +45,25 @@ import {
 // stable entry point for API implementations.
 import { getClassifierApiProvider, openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "./wire.ts";
-import { fetchVeniceModels } from "./catalog.ts";
-import { EDIT_API, GENERATE_API, veniceImages, type VeniceImageModel } from "./images.ts";
-import { createVeniceImageModelsTool, createVeniceImageTool } from "./image-tool.ts";
+import "./host.ts";
+import { fetchVeniceModels } from "../../core/catalog.ts";
+import { EDIT_API, GENERATE_API, veniceImages, type VeniceImageModel } from "../../core/images.ts";
 import {
 	candidateKeys,
-	describeKeys,
 	Keyring,
 	keyFingerprint,
-	loadPreferredKeyHash,
-	savePreferredKeyHash,
-	veniceApiKeyAuth,
 	withClassifierKeyRotation,
 	withKeyRotation,
-} from "./keyring.ts";
-import { registerProviderWithRefreshCommand } from "./refresh.ts";
-import { withVeniceRequestDefaults } from "./request.ts";
+} from "../../core/key-rotation.ts";
+import { withVeniceRequestDefaults } from "../../core/request.ts";
+import { VENICE_BASE_URL as BASE_URL, VENICE_PROVIDER_ID as PROVIDER_ID } from "../../core/wire.ts";
+import { createVeniceImageModelsTool, createVeniceImageTool } from "./image-tool.ts";
+import { describeKeys, loadPreferredKeyHash, savePreferredKeyHash, veniceApiKeyAuth } from "./keyring.ts";
+import { noteCatalogFallback, registerProviderWithRefreshCommand } from "./refresh.ts";
 import { createVeniceScrapeTool } from "./scrape.ts";
 import { createVeniceSearchTool } from "./search.ts";
 
-export { OPTIONAL_MODELS_TIMEOUT_MS, toPiClassifierModel, toPiImageModel, toPiModel } from "./catalog.ts";
+export { OPTIONAL_MODELS_TIMEOUT_MS, toPiClassifierModel, toPiImageModel, toPiModel } from "../../core/catalog.ts";
 
 /**
  * The request pipeline the provider registers: pi's OpenAI-completions adapter with the Venice
@@ -96,7 +97,11 @@ export function createVeniceProvider(options: VeniceProviderOptions = {}): Provi
 		fetchModels: async (context) => {
 			// Pi's refresh context includes the credential and gateway URL but not custom headers.
 			const headers = (await getRegistry()?.getProviderAuth(PROVIDER_ID))?.auth.headers;
-			return fetchVeniceModels(context, systemOne !== undefined, headers);
+			return fetchVeniceModels(context, {
+				includeDecisions: systemOne !== undefined,
+				headers,
+				onFallback: noteCatalogFallback,
+			});
 		},
 		images: { [GENERATE_API]: images, [EDIT_API]: images },
 		// Name the API so Pi routes models.json chats through Venice even with an empty catalog.

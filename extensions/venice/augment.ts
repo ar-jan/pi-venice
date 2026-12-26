@@ -5,20 +5,15 @@
  * - Auth & gateway: resolves credentials, custom `headers`, and `baseUrl` through Pi's model
  *   registry (`getProviderAuth("venice")` + `getProvider("venice")?.baseUrl`), so `models.json`
  *   gateway overrides and headers work the same way they do for chat and decision models.
- * - Key rotation: reuses `Keyring` and `keyring.ts`'s 402 policy (`authorizedOutsideKey`,
- *   `nextKeyOnPaymentRequired`), including resetting on exhaustion and skipping rotation when an
- *   external `Authorization` header authenticates the request. Supports both JSON and replayable
- *   `FormData` bodies (for future multipart uploads such as `/augment/text-parser`).
+ * - Transport: core/augment.ts sends the request, rotates keys on HTTP 402 and bounds structured output.
  * - Output hygiene: strips C0/C1 control characters (keeping `\n`, `\t`, indentation, and trailing
  *   whitespace), head-truncates model-facing text with Pi's `truncateHead`, spills the full text
- *   to a temp file when truncated (degrading gracefully if writing fails), and bounds structured
- *   output for `codemode` scripts without splitting UTF-16 surrogate pairs.
+ *   to a temp file when truncated (degrading gracefully if writing fails).
  */
 
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ProviderEnv, ProviderHeaders } from "@earendil-works/pi-ai";
 import {
 	type AgentToolResult,
 	DEFAULT_MAX_BYTES,
@@ -34,14 +29,8 @@ import {
 	truncateHead,
 } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import { authorizedOutsideKey, candidateKeys, type Keyring, nextKeyOnPaymentRequired } from "./keyring.ts";
-import { cleanText, isPlainObject, parseVeniceError, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "./wire.ts";
-
-export { extractBilledUsage } from "./usage.ts";
-export { cleanText, isPlainObject, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "./wire.ts";
-
-/** Upper bound for `structuredContent` text returned to `codemode` scripts (matches Pi's `bash` tool). */
-export const STRUCTURED_OUTPUT_MAX_BYTES = 1024 * 1024;
+import type { VeniceEndpoint } from "../../core/augment.ts";
+import { cleanText, VENICE_BASE_URL, VENICE_PROVIDER_ID } from "../../core/wire.ts";
 
 /** Maximum lines shown in the expanded TUI preview for a text tool result. */
 const EXPANDED_PREVIEW_LINES = 20;
@@ -62,27 +51,6 @@ export const AUGMENT_ANNOTATIONS: ToolAnnotations = {
 };
 
 export const NO_VENICE_KEY_ERROR = "No Venice API key configured. Run /login venice or set VENICE_API_KEY.";
-
-export interface VeniceEndpoint {
-	baseUrl: string;
-	apiKey?: string;
-	headers?: ProviderHeaders;
-	env?: ProviderEnv;
-}
-
-export type AugmentBody =
-	| { kind: "json"; data: unknown }
-	| { kind: "formData"; create: () => FormData };
-
-export interface AugmentRequestOptions {
-	body: AugmentBody;
-	action: string;
-	endpoint: VeniceEndpoint;
-	keyring: Keyring;
-	timeoutMs: number;
-	signal?: AbortSignal;
-	fetch?: typeof globalThis.fetch;
-}
 
 /**
  * Resolve Venice's effective base URL, headers, API key, and provider-scoped env.
@@ -107,149 +75,6 @@ export async function resolveVeniceEndpoint(
 		headers: resolved.auth.headers,
 		env: resolved.env,
 	};
-}
-
-function buildRequestHeaders(
-	endpoint: VeniceEndpoint,
-	bodyKind: AugmentBody["kind"],
-	bearerKey: string | undefined,
-): Headers {
-	const headers = new Headers({ accept: "application/json" });
-	if (bodyKind === "json") headers.set("content-type", "application/json");
-	for (const [name, value] of Object.entries(endpoint.headers ?? {})) {
-		if (value === null) headers.delete(name);
-		else headers.set(name, value);
-	}
-	if (bearerKey !== undefined) {
-		headers.set("authorization", `Bearer ${bearerKey}`);
-	}
-	return headers;
-}
-
-function formatTimeout(timeoutMs: number): string {
-	return timeoutMs >= 1000 && timeoutMs % 1000 === 0 ? `${timeoutMs / 1000}s` : `${timeoutMs}ms`;
-}
-
-function abortOrTimeoutError(
-	action: string,
-	timeoutMs: number,
-	signal: AbortSignal | undefined,
-	timeout: AbortController,
-): Error | undefined {
-	if (signal?.aborted) {
-		return signal.reason instanceof Error ? signal.reason : new Error(`${action} cancelled`);
-	}
-	if (timeout.signal.aborted) {
-		return new Error(`${action} timed out after ${formatTimeout(timeoutMs)}`);
-	}
-	return undefined;
-}
-
-async function formatVeniceHttpError(
-	action: string,
-	response: Response,
-	signal: AbortSignal | undefined,
-	timeout: AbortController,
-	timeoutMs: number,
-): Promise<string> {
-	let rawText = "";
-	try {
-		rawText = await response.text();
-	} catch {
-		const aborted = abortOrTimeoutError(action, timeoutMs, signal, timeout);
-		if (aborted) throw aborted;
-		// Ignore other body read failures; status code still identifies the failure.
-	}
-	const { detail } = parseVeniceError(rawText);
-	return detail ? `${action} failed (HTTP ${response.status}): ${detail}` : `${action} failed (HTTP ${response.status})`;
-}
-
-/**
- * Send a `POST` request to a Venice `/augment/*` endpoint, rotating API keys on HTTP 402.
- *
- * Non-402 errors (including 502) are never retried automatically because augment endpoints are
- * billed per request.
- */
-export async function postVeniceAugmentJson(
-	path: string,
-	options: AugmentRequestOptions,
-): Promise<Record<string, unknown>> {
-	const { body, action, endpoint, keyring, timeoutMs, signal } = options;
-	const baseFetch = options.fetch ?? globalThis.fetch;
-	const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-	const url = `${endpoint.baseUrl}${normalizedPath}`;
-	const outsideKey = authorizedOutsideKey(endpoint);
-
-	let keys: string[] = [];
-	let key: string | undefined;
-	if (!outsideKey) {
-		keys = candidateKeys(endpoint.apiKey, endpoint.env);
-		key = keyring.select(keys);
-		if (!key) throw new Error(NO_VENICE_KEY_ERROR);
-	}
-
-	const serializedJson = body.kind === "json" ? JSON.stringify(body.data) : undefined;
-
-	for (;;) {
-		if (signal?.aborted) {
-			throw signal.reason instanceof Error ? signal.reason : new Error(`${action} cancelled`);
-		}
-
-		const headers = buildRequestHeaders(endpoint, body.kind, outsideKey ? undefined : key);
-		const requestBody: BodyInit = body.kind === "json" ? serializedJson! : body.create();
-
-		const timeout = new AbortController();
-		const timer = setTimeout(() => {
-			timeout.abort(new DOMException(`${action} timed out after ${formatTimeout(timeoutMs)}`, "TimeoutError"));
-		}, timeoutMs);
-		timer.unref?.();
-		const requestSignal = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal;
-
-		try {
-			let response: Response;
-			try {
-				response = await baseFetch(url, {
-					method: "POST",
-					headers,
-					body: requestBody,
-					signal: requestSignal,
-				});
-			} catch (error) {
-				const aborted = abortOrTimeoutError(action, timeoutMs, signal, timeout);
-				if (aborted) throw aborted;
-				throw new Error(`${action} failed: ${error instanceof Error ? error.message : String(error)}`);
-			}
-
-			if (!response.ok) {
-				const aborted = abortOrTimeoutError(action, timeoutMs, signal, timeout);
-				if (aborted) throw aborted;
-				if (!outsideKey && key !== undefined) {
-					const next = nextKeyOnPaymentRequired(keyring, keys, key, response.status, true, signal);
-					if (next) {
-						await response.body?.cancel().catch(() => {});
-						key = next;
-						continue;
-					}
-				}
-				throw new Error(await formatVeniceHttpError(action, response, signal, timeout, timeoutMs));
-			}
-
-			let parsed: unknown;
-			try {
-				parsed = await response.json();
-			} catch {
-				const aborted = abortOrTimeoutError(action, timeoutMs, signal, timeout);
-				if (aborted) throw aborted;
-				throw new Error(`${action} failed: Venice returned invalid JSON`);
-			}
-			if (!isPlainObject(parsed)) {
-				throw new Error(`${action} failed: Venice returned an unexpected JSON response`);
-			}
-			return parsed;
-		} finally {
-			clearTimeout(timer);
-		}
-	}
 }
 
 // =============================================================================
@@ -323,25 +148,6 @@ export async function prepareTruncatedText(
 
 	const outputText = truncation.content ? `${truncation.content}\n\n${notice}` : notice;
 	return { text: outputText, truncation, fullOutputPath, fullOutputError };
-}
-
-/**
- * Cap a string at `maxBytes` UTF-8 bytes without splitting a multi-byte character or UTF-16
- * surrogate pair. Used for `structuredContent` returned to `codemode` scripts.
- */
-export function truncateStructuredText(
-	text: string,
-	maxBytes: number = STRUCTURED_OUTPUT_MAX_BYTES,
-): { content: string; truncated: boolean } {
-	if (Buffer.byteLength(text, "utf8") <= maxBytes) {
-		return { content: text, truncated: false };
-	}
-	const buf = Buffer.from(text, "utf8");
-	let end = maxBytes;
-	// `buf[end]` is the first excluded byte. Back up while it is a UTF-8 continuation byte
-	// (10xxxxxx) so `subarray(0, end)` always ends on a complete code point boundary.
-	while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
-	return { content: buf.subarray(0, end).toString("utf8"), truncated: true };
 }
 
 // =============================================================================

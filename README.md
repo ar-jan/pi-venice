@@ -1,6 +1,8 @@
 # pi-venice
 
-[Venice AI](https://venice.ai) provider for [Pi](https://github.com/earendil-works/pi).
+[Venice AI](https://venice.ai) provider for [Pi](https://github.com/earendil-works/pi) and Pi Roam.
+
+Sections below cover Pi; see [Pi Roam](#pi-roam) for the Pi Roam plugin.
 
 ## Install
 
@@ -36,6 +38,22 @@ update), or run it headlessly from the shell:
 pi -p /venice-refresh-models
 ```
 
+## Pi Roam
+
+This repository also ships a Pi Roam plugin (Pi Roam 1.12.0 or later):
+
+```bash
+pi-roam plugin install git:github.com/ar-jan/pi-venice
+```
+
+Add **Venice AI** in a place's Settings with an API key. Chat models appear in the model picker; image and
+decision models work through Pi Roam's model tools. Agents also get web search, page scraping, and an image
+tool with Venice-specific options, enabled by default and billed per call; toggle them under **Venice tools**.
+See the [plugin README](roam/README.md) for full details, including custom gateway URLs.
+
+Configuration is separate from Pi: `models.json`, `VENICE_API_KEY`, key rotation, and per-model
+`venice_parameters` are not used.
+
 ## Docs
 
 - [Key rotation](docs/key-rotation.md) — fallback keys, HTTP 402 failover, and `/venice-key`
@@ -55,14 +73,22 @@ npm ci --ignore-scripts  # install development dependencies (Node 22.19.0+)
 npm test                 # unit and integration tests
 npm run typecheck        # tsc --noEmit
 npm run check            # both
+npm run check:roam       # the Pi Roam plugin: types, manifest and tests (Node 26.15.1+, and Chrome or Chromium)
 ```
+
+`core/` holds the shared Venice client (catalog, requests, key rotation, usage, images, search, and
+scraping). It has no runtime dependency on Pi; each host supplies runtime helpers via `setHost()`.
+`extensions/venice/` contains the Pi extension (login, commands, tools, and TUI rendering), and `roam/`
+contains the Pi Roam plugin.
 
 The integration tests use a local chat endpoint and mocked Venice responses, including when
 running tools through Pi's codemode sandbox. They require no Venice API key.
 
-CI runs `npm run check` against the minimum supported Pi version and the version in the lockfile.
-A non-blocking job also checks the latest release. To update the development target:
+CI runs `npm run check` against the minimum supported Pi version and the version in the lockfile, plus
+`npm run check:roam` for the Pi Roam plugin. A separate non-blocking job also checks the latest Pi release.
+To update the development target:
 
 ```bash
 npm install -D @earendil-works/pi-ai@latest @earendil-works/pi-coding-agent@latest @earendil-works/pi-tui@latest
+npm install -DE @earendil-works/pi-roam@latest  # pins the same pi-ai version: update both together
 ```

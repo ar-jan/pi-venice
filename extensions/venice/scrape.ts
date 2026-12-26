@@ -15,26 +15,20 @@ import {
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
+import { STRUCTURED_OUTPUT_MAX_BYTES, truncateStructuredText } from "../../core/augment.ts";
+import type { Keyring } from "../../core/key-rotation.ts";
+import { scrapePage, validateScrapeUrl, VENICE_SCRAPE_TIMEOUT_MS } from "../../core/scrape.ts";
 import {
 	AUGMENT_ANNOTATIONS,
 	type AugmentTextResultDetails,
-	cleanText,
-	extractBilledUsage,
-	postVeniceAugmentJson,
 	prepareTruncatedText,
 	renderAugmentCall,
 	renderAugmentTextResult,
 	resolveVeniceEndpoint,
-	STRUCTURED_OUTPUT_MAX_BYTES,
-	truncateStructuredText,
 	VENICE_AUGMENT_NAMESPACE,
 } from "./augment.ts";
-import type { Keyring } from "./keyring.ts";
 
 export const VENICE_SCRAPE_TOOL_NAME = "venice_scrape";
-
-/** Headless-browser fallback can take tens of seconds on heavy pages. */
-export const VENICE_SCRAPE_TIMEOUT_MS = 60_000;
 
 export const veniceScrapeParamsSchema = Type.Object({
 	url: Type.String({ description: "Absolute http or https URL to scrape" }),
@@ -67,27 +61,6 @@ export interface VeniceScrapeToolOptions {
 	maxBytes?: number;
 	structuredMaxBytes?: number;
 	tempRoot?: string;
-}
-
-/**
- * Validate that `url` is an absolute `http://` or `https://` URL with a host, returning it
- * unchanged. Rejects leading/trailing whitespace and scheme-relative forms like `http:example.com`
- * that WHATWG `new URL()` would otherwise normalize silently.
- */
-export function validateScrapeUrl(url: string): string {
-	if (typeof url !== "string" || url.length === 0 || url !== url.trim() || !/^https?:\/\//i.test(url)) {
-		throw new Error("Invalid scrape URL: url must be an absolute http or https URL");
-	}
-	let parsed: URL;
-	try {
-		parsed = new URL(url);
-	} catch {
-		throw new Error("Invalid scrape URL: url must be an absolute http or https URL");
-	}
-	if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
-		throw new Error("Invalid scrape URL: url must be an absolute http or https URL");
-	}
-	return url;
 }
 
 export function createVeniceScrapeTool(
@@ -131,23 +104,13 @@ export function createVeniceScrapeTool(
 				details: { url, status: "running" },
 			});
 
-			const payload = await postVeniceAugmentJson("/augment/scrape", {
-				body: { kind: "json", data: { url } },
-				action: "Scraping web page",
+			const { url: returnedUrl, content: cleaned, usage } = await scrapePage(url, {
 				endpoint,
 				keyring,
 				timeoutMs,
 				signal,
 				fetch: customFetch,
 			});
-
-			if (typeof payload.url !== "string" || typeof payload.content !== "string") {
-				throw new Error("Scraping web page failed: Venice returned an invalid scrape response");
-			}
-
-			const returnedUrl = cleanText(payload.url).replace(/\s+/g, " ").trim() || url;
-			const cleaned = cleanText(payload.content);
-			const usage = extractBilledUsage(payload);
 
 			if (cleaned.trim().length === 0) {
 				const structuredContent: VeniceScrapeStructuredOutput = {
