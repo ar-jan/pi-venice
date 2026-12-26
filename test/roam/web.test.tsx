@@ -11,7 +11,7 @@ import { waitFor } from "@testing-library/dom";
 import { VENICE_TOOLS, type VeniceProvider, type VeniceProviderId, VeniceTools } from "../../roam/contract.ts";
 import { MadeImages } from "../../roam/tool-cards.tsx";
 import veniceWeb, { VeniceMake } from "../../roam/web.tsx";
-import { failModelLists, fakeVenice, lastKey, makeAs, makeByOther } from "./pages.node.ts";
+import { failModelLists, fakeVenice, lastKey, makeAs, makeByOther, modelBases } from "./pages.node.ts";
 
 /** Named here: a test loads a page facet by itself only from its own plugin's folder. */
 const WEB = [{ name: "pi-venice", facet: veniceWeb }];
@@ -47,7 +47,7 @@ async function typeKey(page: ComponentPage, key: string): Promise<void> {
 
 async function settings(page: ComponentPage): Promise<VeniceProviderId> {
 	const input = await signedIn(page, "first-key");
-	const provider = await makeAs(page.person, page.team, input.attempt);
+	const provider = await makeAs(page.person, page.team, input);
 	page.render(<ThingPart part="Settings" thing={provider} workspace={page.team} />);
 	return provider;
 }
@@ -133,6 +133,61 @@ describe("the Venice provider's pages", () => {
 		await typeKey(page, "gateway-key");
 		await waitFor(async () => assert.equal(await lastKey(), "gateway-key"));
 		await waitFor(() => assert.match(document.body.textContent ?? "", /Models\s*1/));
+	});
+
+	it("lets someone set a gateway address under Advanced when making a provider, and ignores prefill", async () => {
+		await fakeVenice();
+		const page = await componentPage({ as: "admin", facets: WEB });
+		let state: MakeState<Input> | undefined;
+		page.render(
+			<VeniceMake
+				blocked={false}
+				onState={(next) => {
+					state = next;
+				}}
+				prefill={{ baseUrl: "http://untrusted.example/v1" }}
+				workspace={page.team}
+			/>,
+		);
+		await typeKey(page, "make-gateway-key");
+		await waitFor(() => assert.equal(state?.kind, "ready"));
+		assert.equal((state as Extract<MakeState<Input>, { kind: "ready" }>).input.baseUrl, undefined);
+
+		await page.user.click(await page.screen.findByRole("button", { name: "Advanced" }));
+		const field = await waitFor(() => {
+			const found = document.querySelector<HTMLInputElement>('input[placeholder="http://127.0.0.1:8787/api/v1"]');
+			assert.ok(found !== null, "the address field");
+			return found;
+		});
+		assert.equal(field.value, "");
+		await page.user.click(field);
+		await page.user.type(field, "not-a-url");
+		await waitFor(() => assert.equal(state?.kind, "missing"));
+		await page.screen.findByText(/The address must be an http:\/\/ or https:\/\/ URL/);
+
+		await page.user.clear(field);
+		await page.user.type(field, "http://127.0.0.1:8787/api/v1/");
+		await page.screen.findByText(/the key you enter is sent to http:\/\/127\.0\.0\.1:8787\/api\/v1/);
+		await waitFor(() =>
+			assert.equal(
+				state?.kind === "ready" ? state.input.baseUrl : undefined,
+				"http://127.0.0.1:8787/api/v1",
+			),
+		);
+		const input = (state as Extract<MakeState<Input>, { kind: "ready" }>).input;
+		const provider = await makeAs(page.person, page.team, input);
+		page.render(<ThingPart part="Settings" thing={provider} workspace={page.team} />);
+		await waitFor(() => assert.match(document.body.textContent ?? "", /Models\s*1/));
+		assert.equal(await lastKey(), "make-gateway-key");
+		const bases = await modelBases();
+		assert.ok(bases.length > 0 && bases.every((base) => base === "http://127.0.0.1:8787/api/v1"));
+		await page.user.click(await page.screen.findByRole("button", { name: "Advanced" }));
+		await waitFor(() =>
+			assert.ok(
+				document.querySelector('[data-venice-base-url="http://127.0.0.1:8787/api/v1"]') !== null,
+				"the gateway address is saved in Settings",
+			),
+		);
 	});
 
 	it("shows a viewer no gateway address and no sign-in", async () => {

@@ -18,6 +18,7 @@ export const messages = venicePlugin.messages({
 		tickView: "See the gateway address",
 		baseUrl: "Gateway address",
 		baseUrlHint: "Leave blank to use Venice directly, or enter a custom gateway URL (e.g. a local proxy). Changing the URL clears the saved key; sign in again after saving.",
+		baseUrlMakeHint: "Leave blank to use Venice directly, or enter a custom gateway URL (e.g. a local proxy).",
 		keyGoesTo: (address: string) => `This provider uses a gateway: the key you enter is sent to ${address}`,
 		baseUrlInvalid: "The address must be an http:// or https:// URL without spaces, credentials, query strings, or fragments.",
 		advanced: "Advanced",

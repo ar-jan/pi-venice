@@ -38,26 +38,70 @@ const FLOW = flowOf(VeniceProvider);
 export function VeniceMake({ onState, blocked }: MakeProps<InputOf<typeof VeniceProvider>>) {
 	const { t } = useMessages(messages);
 	const [attempt, setAttempt] = useState<AttemptId>();
+	// Ignore prefill so an agent's make request cannot slip a gateway URL into a collapsed Advanced drawer.
+	const [open, setOpen] = useState(false);
+	const [draft, setDraft] = useState("");
+	const trimmed = draft.trim();
+	let baseUrl = "";
+	let invalid = false;
+	if (trimmed !== "") {
+		try {
+			baseUrl = baseUrlOf(trimmed);
+		} catch {
+			invalid = true;
+		}
+	}
 	useMakeState(
 		onState,
-		() =>
-			attempt === undefined
-				? { kind: "missing", line: t("finishSignIn") }
-				: { kind: "ready", input: { attempt }, name: VENICE_NAME },
-		[attempt, t],
+		() => {
+			if (invalid) return { kind: "missing", line: t("baseUrlInvalid") };
+			if (attempt === undefined) return { kind: "missing", line: t("finishSignIn") };
+			return {
+				kind: "ready",
+				input: baseUrl === "" ? { attempt } : { attempt, baseUrl },
+				name: VENICE_NAME,
+			};
+		},
+		[attempt, baseUrl, invalid, t],
 	);
 	return (
 		<div data-venice-make inert={blocked}>
-			{/* A sign-in finished in another form was not for this provider. */}
-			<SignInResume value="started-here">
-				<SignInForm
-					flow={FLOW}
-					name={VENICE_NAME}
-					onDone={setAttempt}
-					onUndone={() => setAttempt(undefined)}
-					press="choices"
-				/>
-			</SignInResume>
+			<Stack align="stretch" gap="small">
+				{/* A sign-in finished in another form was not for this provider. */}
+				<SignInResume value="started-here">
+					<SignInForm
+						flow={FLOW}
+						name={VENICE_NAME}
+						onDone={setAttempt}
+						onUndone={() => setAttempt(undefined)}
+						press="choices"
+					/>
+				</SignInResume>
+				{baseUrl === "" ? null : <RowNote>{t("keyGoesTo", baseUrl)}</RowNote>}
+				<Collapsible.Root open={open} onOpenChange={setOpen}>
+					<Collapsible.Trigger
+						data-venice-advanced
+						render={<Button hierarchy="tertiary" iconEnd={open ? <ExpandLessIcon /> : <ExpandMoreIcon />} />}
+					>
+						{t("advanced")}
+					</Collapsible.Trigger>
+					<Collapsible.Panel keepMounted>
+						<Stack align="stretch" gap="small">
+							<RowList>
+								<InputRow
+									data={{ "data-venice-base-url-field": "" }}
+									label={t("baseUrl")}
+									onChange={setDraft}
+									placeholder="http://127.0.0.1:8787/api/v1"
+									value={draft}
+								/>
+							</RowList>
+							<RowNote>{t("baseUrlMakeHint")}</RowNote>
+							<ErrorLine text={invalid ? t("baseUrlInvalid") : undefined} />
+						</Stack>
+					</Collapsible.Panel>
+				</Collapsible.Root>
+			</Stack>
 		</div>
 	);
 }

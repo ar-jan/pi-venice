@@ -14,9 +14,10 @@ generation tools in Pi Roam with your own Venice API key.
   replay a previous prompt).
 - **Model names** indicate how Venice handles your data: `private` or `anonymized`, `TEE` for models in an
   attested enclave, and `deprecated` with a date for models scheduled for removal.
-- **Gateway or proxy:** Under **Advanced** in Settings, you can set a custom HTTP(S) gateway URL (e.g.
-  `http://127.0.0.1:8787/api/v1`) for all Venice requests. Saving a new URL clears the stored key so it is
-  never sent to the wrong endpoint; sign in again to add a key for the new URL.
+- **Gateway or proxy:** Under **Advanced** when adding a provider or in its Settings, you can set a custom
+  HTTP(S) gateway URL (e.g. `http://127.0.0.1:8787/api/v1`) for all Venice requests. Changing the URL in
+  Settings clears the stored key so it is never sent to the wrong endpoint; sign in again to add a key for
+  the new URL.
 - **One key per provider:** For a second key, add a second Venice AI provider. There is no automatic failover
   if a key runs out of balance.
 - **Venice tools** add web search, page scraping, and image generation for any chat model. They are enabled

@@ -164,16 +164,18 @@ export async function makeProvider(
 	workspace: WorkspaceId,
 	maker: PagePerson,
 	key = KEY,
+	baseUrl?: string,
 ): Promise<VeniceProviderId> {
 	return server.host.root(async (ctx) => {
 		const signIns = await ctx.get(CredentialSignIns, { person: maker.person });
 		const attempt = await signIns.hold({ flow: flowOf(VeniceProvider), credential: { key } }, ctx);
 		const by = { kind: "person", person: maker.person } as const;
+		const input = baseUrl === undefined ? { attempt } : { attempt, baseUrl };
 		return (
 			await makeThing(
 				await ctx.get(Things, {}),
 				VeniceProvider,
-				{ workspace, name: "Venice", input: { attempt }, by },
+				{ workspace, name: "Venice", input, by },
 				ctx,
 			)
 		).thing;

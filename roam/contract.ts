@@ -2,7 +2,7 @@
  * The plugin's kinds: the Venice model provider (one person's API key, shared through the place it is
  * made in), and the switches of the tools that work over it.
  */
-import { arr, editor, type IdOf, method, nul, obj, str, union, unknown, viewer } from "@earendil-works/pi-roam/v1";
+import { arr, editor, type IdOf, method, nul, obj, opt, str, union, unknown, viewer } from "@earendil-works/pi-roam/v1";
 import { AttemptId } from "@earendil-works/pi-roam/v1/auth";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { ModelProvider, type ProviderTypeId } from "@earendil-works/pi-roam/v1/providers";
@@ -45,7 +45,7 @@ export const VeniceProvider = venicePlugin.thing("provider", {
 		view: { label: messages.message("tickView"), for: "agents", gives: ["baseUrl"] },
 		images: { label: messages.message("tickImages"), for: "agents", gives: ["imageModels"], atLeast: viewer },
 	},
-	input: obj({ attempt: AttemptId }),
+	input: obj({ attempt: AttemptId, baseUrl: opt(str({ max: 2000 })) }),
 });
 
 export type VeniceProviderId = IdOf<typeof VeniceProvider>;

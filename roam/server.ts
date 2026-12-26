@@ -13,6 +13,7 @@ import { CredentialFlows, saveSignInCredential } from "@earendil-works/pi-roam/v
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { ModelDefinitions, setPromptCache, typedModelInfo } from "@earendil-works/pi-roam/v1/server/providers";
 import { Account, Login, modelsOf, SavedCatalog, serveAccount } from "./account.ts";
+import { baseUrlOf } from "./base-url.ts";
 import {
 	VENICE_NAME,
 	VENICE_PROVIDER_TYPE,
@@ -94,12 +95,20 @@ export default defineFacet((host, self) => {
 		policy: { restrict: {} },
 		values: [Login, SavedCatalog, PromptCacheSettings],
 		making: async ({ thing, input, by }, ctx) => {
+			let baseUrl: string;
+			try {
+				baseUrl = baseUrlOf(input.baseUrl);
+			} catch (error) {
+				throw invalid("args", `venice: ${error instanceof Error ? error.message : String(error)}`, {
+					message: messages.message("baseUrlInvalid"),
+				});
+			}
 			const { token } = await saveSignInCredential(
 				{ person: personOf(by), attempt: input.attempt, flow: FLOW, thing, binding: "unbound" },
 				keyToStore,
 				ctx,
 			);
-			await Login.start(thing, { token, baseUrl: "" }, ctx);
+			await Login.start(thing, { token, baseUrl }, ctx);
 		},
 		implement: ({ thing, caller, self: object }) => {
 			const account = object.get(Account, { provider: thing });

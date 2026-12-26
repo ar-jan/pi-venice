@@ -1,6 +1,5 @@
 /** What the page tests do in the test's own process: stand in for Venice, and read what it was asked. */
-import { BACKGROUND_CONTEXT as context, type PersonId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
-import type { AttemptId } from "@earendil-works/pi-roam/v1/auth";
+import { BACKGROUND_CONTEXT as context, type InputOf, type PersonId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { caseServer, person as makePerson } from "@earendil-works/pi-roam/v1/testing";
 import { VeniceProvider, type VeniceProviderId } from "../../roam/contract.ts";
@@ -23,9 +22,17 @@ export async function lastKey(): Promise<string | null | undefined> {
 	return venice!.last("models")?.key;
 }
 
-/** Makes the provider as `person`, who finished sign-in `attempt`, as the page's Make does. */
-export async function makeAs(person: PersonId, workspace: WorkspaceId, attempt: AttemptId): Promise<VeniceProviderId> {
-	const made = { workspace, name: "Venice", input: { attempt }, by: { kind: "person", person } } as const;
+export async function modelBases(): Promise<readonly string[]> {
+	return venice!.requests.filter(({ path }) => path.startsWith("models")).map(({ base }) => base);
+}
+
+/** Makes the provider as `person` with the make form's input, as the page's Make does. */
+export async function makeAs(
+	person: PersonId,
+	workspace: WorkspaceId,
+	input: InputOf<typeof VeniceProvider>,
+): Promise<VeniceProviderId> {
+	const made = { workspace, name: "Venice", input, by: { kind: "person", person } } as const;
 	return caseServer().host.root(
 		async (ctx) => (await makeThing(await ctx.get(Things, {}), VeniceProvider, made, ctx)).thing,
 		context,

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, until, Workspace } from "@earendil-works/pi-roam/v1";
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
+import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
 import { builtInPlugin, ids, owner, person, within } from "@earendil-works/pi-roam/v1/testing";
 import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
@@ -145,6 +146,49 @@ describe("changing the gateway address", () => {
 		}, context);
 	const authOf = (provider: VeniceProviderId) =>
 		account(provider, async (ref, ctx) => (await ref.authorize({}, ctx)).auth);
+
+	it("accepts a gateway address at creation and sends the first refresh straight there", async () => {
+		const start = w.venice.requests.length;
+		const provider = await makeProvider(w.server, w.harness.workspace, w.maker, NEW, `${GATEWAY}/`);
+		assert.equal(await asMaker(provider, async (ref) => ref.baseUrl.value), GATEWAY);
+		assert.deepEqual(await authOf(provider), { apiKey: NEW, baseUrl: GATEWAY });
+		await account(provider, async (ref) => {
+			await until(ref.refreshedAt, ({ kind }: any) => kind === "refreshed", within("the gateway's list", context));
+		});
+		const sent = w.venice.requests.slice(start);
+		assert.ok(sent.length > 0);
+		assert.ok(sent.every(({ base, key }) => base === GATEWAY && key === NEW));
+	});
+
+	it("rejects an invalid gateway address at creation without spending the sign-in attempt", async () => {
+		const attempt = await attemptWith(NEW);
+		const by = { kind: "person", person: w.maker.person } as const;
+		await assert.rejects(
+			w.server.host.root(
+				async (ctx) =>
+					makeThing(
+						await ctx.get(Things, {}),
+						VeniceProvider,
+						{ workspace: w.harness.workspace, name: "Venice", input: { attempt, baseUrl: "http://x/api?y=1" }, by },
+						ctx,
+					),
+				context,
+			),
+		);
+		const provider = await w.server.host.root(
+			async (ctx) =>
+				(
+					await makeThing(
+						await ctx.get(Things, {}),
+						VeniceProvider,
+						{ workspace: w.harness.workspace, name: "Venice", input: { attempt, baseUrl: GATEWAY }, by },
+						ctx,
+					)
+				).thing,
+			context,
+		);
+		assert.deepEqual(await authOf(provider), { apiKey: NEW, baseUrl: GATEWAY });
+	});
 
 	it("refuses a sign-in for an address the provider no longer uses, without spending it", async () => {
 		const provider = await made();
