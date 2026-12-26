@@ -78,6 +78,36 @@ describe("the Venice provider on the server", () => {
 		}
 	});
 
+	it("scrubs the API key from catalog refresh errors and failed catalog details", async () => {
+		const secret = "venice-catalog-secret-key";
+		// Malformed JSON and transport errors that echo the key must never leak into details or refresh errors.
+		for (const respond of [
+			({ path, key }: { path: string; key: string | null }) =>
+				path.startsWith("models") ? new Response(`not-json ${key}`, { status: 200 }) : undefined,
+			({ path, key }: { path: string; key: string | null }) => {
+				if (path.startsWith("models")) throw new Error(`gateway echoed ${key}`);
+				return undefined;
+			},
+		]) {
+			w.venice.answer = respond;
+			try {
+				const empty = await makeProvider(w.server, w.harness.workspace, w.maker, secret);
+				await w.server.host.root(async (ctx) => {
+					const ref = await ctx.get(Account, { provider: empty });
+					await assert.rejects(ref.refresh({}, context), (error: Error) => {
+						assert.ok(!error.message.includes(secret), `refresh error leaked key: ${error.message}`);
+						return true;
+					});
+					assert.equal(ref.listed.value.kind, "failed");
+					const details = ref.listed.value.kind === "failed" ? ref.listed.value.details ?? "" : "";
+					assert.ok(!details.includes(secret), `catalog details leaked key: ${details}`);
+				}, context);
+			} finally {
+				w.venice.answer = () => undefined;
+			}
+		}
+	});
+
 	it("uses a new key after signing in again, and refuses one that can't be a key", async () => {
 		const signIn = async (key: string) =>
 			w.server.host.root(async (ctx) => {

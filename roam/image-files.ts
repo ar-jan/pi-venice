@@ -1,5 +1,6 @@
 /** Read and save image files in a session's execution environment. */
 import { randomBytes } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv, ImageContent } from "@earendil-works/pi-roam/v1/worker";
 import { FORMAT_EXTENSIONS, formatOfPath, type ImageFormat, MIME_FORMATS } from "../core/image-options.ts";
@@ -96,13 +97,58 @@ async function assertFree(env: ExecutionEnv, path: string, context: Context): Pr
 
 export type SavedImage = { path?: string; mimeType: string };
 
-/** Writes an image to a new path, checking again before writing an explicit `output_path`. */
+/**
+ * Publish an image without overwriting an existing file.
+ * `ExecutionEnv.writeFile` and `renameFile` both replace existing files, so we use `O_EXCL`:
+ * Node's `wx` flag on this device (`node:local`), and a staged copy through POSIX `sh` `set -C`
+ * on remote machines. If exclusive creation fails (name conflict, symlink, directory, or an
+ * environment without `/bin/sh`), the caller falls back to the session's uploads folder.
+ */
 async function writeNew(env: ExecutionEnv, path: string, image: ImageContent, upload: boolean, context: Context) {
 	const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 	done(await env.createDir(folder, { recursive: true }, context), folder);
-	if (!upload) await assertFree(env, path, context);
-	done(await env.writeFile(path, Buffer.from(image.data, "base64"), context), path);
-	return path;
+	const bytes = Buffer.from(image.data, "base64");
+	// This device shares Node's file namespace, including when Pi uses its local daemon.
+	if (env.id === "node:local") {
+		try {
+			await writeFile(path, bytes, { flag: "wx", signal: context.abortSignal });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
+				throw new Error(`${path} already exists; choose another output_path`);
+			}
+			throw error;
+		}
+		return path;
+	}
+
+	// Uploads use a fresh random prefix under the session's uploads folder.
+	if (upload) {
+		done(await env.writeFile(path, bytes, context), path);
+		return path;
+	}
+
+	// On a remote machine, check first for a clear error, then stage in an exclusive temp directory
+	// and publish with POSIX `set -C` (`O_CREAT | O_EXCL`, works on Linux, macOS, and BSD without
+	// requiring hard links or GNU `ln -T`).
+	await assertFree(env, path, context);
+	const dir = done(await env.joinPath([folder, `venice-${randomBytes(12).toString("hex")}`], context), folder);
+	const staged = done(await env.joinPath([dir, "image"], context), path);
+	done(await env.createDir(dir, { recursive: false }, context), dir);
+	try {
+		done(await env.writeFile(staged, bytes, context), staged);
+		const result = done(
+			await env.exec(["/bin/sh", "-c", 'set -C && cat < "$1" > "$2"', "sh", staged, path], { timeout: 10 }, context),
+			path,
+		);
+		if (result.exitCode !== 0) {
+			const exists = await env.exists(path, context);
+			if (exists.ok && exists.value) throw new Error(`${path} already exists; choose another output_path`);
+			throw new Error(`Cannot exclusively create ${path}`);
+		}
+		return path;
+	} finally {
+		await env.remove(dir, { recursive: true, force: true }, BACKGROUND_CONTEXT);
+	}
 }
 
 /**

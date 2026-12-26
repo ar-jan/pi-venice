@@ -46,6 +46,7 @@ import { setHost } from "../core/host.ts";
 import { baseUrlOf, endpointOf } from "./base-url.ts";
 import { messages, VeniceProvider, VeniceProviderId } from "./contract.ts";
 import { venicePlugin } from "./plugin.ts";
+import { withoutKey } from "./redact.ts";
 
 // No environment: a fallback key there would be the server owner's, not this provider's.
 setHost({ calculateCost, createAssistantMessageEventStream, getIdentityHeaders, isModelType, mergeHeaders, env: {} });
@@ -154,11 +155,13 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 				const replaced = () => gen !== generation || selected()?.token !== used.token;
 				const baseUrl = endpointOf(used.baseUrl);
 				let partial = false;
+				let key: string | undefined;
 				try {
+					key = await readKey(used.token, ctx);
 					const models = await fetchVeniceModels(
 						{
 							baseUrl,
-							credential: { type: "api_key", key: await readKey(used.token, ctx) },
+							credential: { type: "api_key", key },
 							signal: ctx.abortSignal ?? new AbortController().signal,
 							stored: { models: modelsOf(saved.value.value.models) },
 						},
@@ -184,9 +187,10 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 				} catch (error) {
 					ctx.abortSignal?.throwIfAborted();
 					if (replaced()) return;
-					failure.set(error instanceof Error ? error.message : String(error));
+					const clean = withoutKey(error instanceof Error ? error.message : String(error), key);
+					failure.set(clean);
 					schedule.dueIn(RETRY_MS);
-					throw error;
+					throw error instanceof PluginError ? error : new Error(clean);
 				}
 			};
 			// Serialize manual and scheduled refreshes.

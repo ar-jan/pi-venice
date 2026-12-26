@@ -75,7 +75,13 @@ export default defineFacet((host, self) => {
 			definition: async (provider, model, ctx) => {
 				const models = modelsOf(await (await ctx.get(Account, own(provider))).definitions({}, ctx));
 				const found = models.find(({ id }) => id === model);
-				if (found === undefined || !isModelType(found, "chat")) return found as JsonValue | undefined;
+				if (found === undefined) return undefined;
+				if (isModelType(found, "image")) {
+					// Carry this provider's thing id so the shared worker code can look up replacement
+					// image models from the same provider's saved catalog for cost estimation.
+					return { ...found, veniceProvider: provider } as unknown as JsonValue;
+				}
+				if (!isModelType(found, "chat")) return found as unknown as JsonValue;
 				// Roam 1.12 reauthorizes third-party cache warmers without binding them to the original
 				// destination. Withhold the TTL at delivery (also for saved catalogs) so no old prompt can
 				// be replayed to a different gateway. Normal turns still use Venice's prompt cache.

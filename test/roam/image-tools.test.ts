@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, truncate, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
+import { saveImages } from "../../roam/image-files.ts";
 import { json, KEY, machineWorld, makeProvider, ONE_PIXEL_PNG, ready, type World } from "./world.ts";
 
 const IMAGE = "pi_venice__tools__image";
@@ -150,6 +152,53 @@ describe("the Venice image tools", () => {
 		assert.deepEqual(sent(), []);
 	});
 
+	for (const remote of [false, true]) {
+		it(`keep both images when concurrent ${remote ? "remote" : "local"} saves race for one path`, async (t) => {
+			if (remote && process.platform === "win32") return t.skip("requires POSIX /bin/sh");
+			const env = new NodeExecutionEnv({ cwd: w.folder });
+			if (remote) Object.defineProperty(env, "id", { value: "test:remote" });
+			const folder = join(w.folder, remote ? "remote" : "local");
+			const wanted = join(folder, "same name.png");
+			const outputs = ["one", "two"];
+			const save = (text: string) =>
+				saveImages(
+					env,
+					[{ type: "image", mimeType: "image/png", data: Buffer.from(text).toString("base64") }],
+					[wanted],
+					async () => [w.folder, "uploads"],
+					context,
+				);
+			const results = await Promise.all(outputs.map(save));
+			const paths = results.map(({ saved }) => saved[0].path!);
+			assert.equal(paths.filter((path) => path === wanted).length, 1);
+			assert.equal(results.flatMap(({ notices }) => notices).length, 1);
+			assert.deepEqual((await Promise.all(paths.map((path) => readFile(path, "utf8")))).sort(), outputs);
+			assert.deepEqual(await readdir(folder), ["same name.png"]);
+		});
+
+		it(`refuse to follow a dangling symlink on ${remote ? "remote" : "local"} saves`, async (t) => {
+			if (remote && process.platform === "win32") return t.skip("requires POSIX /bin/sh");
+			const env = new NodeExecutionEnv({ cwd: w.folder });
+			if (remote) Object.defineProperty(env, "id", { value: "test:remote" });
+			const folder = join(w.folder, remote ? "remote-link" : "local-link");
+			await mkdir(folder, { recursive: true });
+			const target = join(folder, "escaped.png");
+			const link = join(folder, "link.png");
+			await symlink(target, link);
+			const { saved, notices } = await saveImages(
+				env,
+				[{ type: "image", mimeType: "image/png", data: ONE_PIXEL_PNG.toString("base64") }],
+				[link],
+				async () => [w.folder, "uploads"],
+				context,
+			);
+			assert.notEqual(saved[0].path, link);
+			assert.equal(notices.length, 1);
+			assert.deepEqual(await readFile(saved[0].path!), ONE_PIXEL_PNG);
+			assert.deepEqual(await readdir(folder), ["link.png"]);
+		});
+	}
+
 	it("keep a paid image that can't go where it was asked", async () => {
 		await mkdir(join(w.folder, "late"));
 		const target = join(w.folder, "late/dot.png");
@@ -174,5 +223,18 @@ describe("the Venice image tools", () => {
 		assert.match(made.errorMessage, /HTTP 422: Not allowed; charged/);
 		assert.equal(made.estimatedCostUsd, 0.01);
 		assert.deepEqual([made.blocks, made.images], [[], []]);
+	});
+
+	it("estimate cost from a replacement model served by Venice", async () => {
+		images(
+			() =>
+				new Response(ONE_PIXEL_PNG, {
+					headers: { "content-type": "image/png", "x-venice-model-id": "fancy-image" },
+				}),
+		);
+		const made = await w.script(make({ prompt: "a dot" }));
+		assert.equal(made.stopReason, "stop", made.errorMessage);
+		assert.equal(made.estimatedCostUsd, 0.26);
+		assert.match(made.notices.join("\n"), /Venice served fancy-image instead of z-image-turbo/);
 	});
 });

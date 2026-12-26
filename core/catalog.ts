@@ -326,8 +326,13 @@ async function fetchModelList(
 			signal: AbortSignal.any([signal, timeout.signal]),
 		});
 		if (!response.ok) throw new Error(`Venice model list request failed: ${response.status}`);
-		const body = (await response.json()) as { data?: unknown };
-		if (!Array.isArray(body.data)) throw new Error("Invalid Venice model list response");
+		let body: { data?: unknown };
+		try {
+			body = (await response.json()) as { data?: unknown };
+		} catch {
+			throw new Error("Invalid Venice model list response");
+		}
+		if (!Array.isArray(body?.data)) throw new Error("Invalid Venice model list response");
 		return body.data as VeniceModel[];
 	} finally {
 		clearTimeout(timer);

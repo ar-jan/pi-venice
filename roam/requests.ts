@@ -12,7 +12,7 @@ import {
 	openAICompletionsApi,
 } from "@earendil-works/pi-roam/v1/worker";
 import { setHost } from "../core/host.ts";
-import { veniceImages } from "../core/images.ts";
+import { type ImageModelLookup, veniceImages } from "../core/images.ts";
 import { Keyring } from "../core/key-rotation.ts";
 import { withVeniceRequestDefaults } from "../core/request.ts";
 import { forwardToTerminal, type TerminalEvent } from "../core/stream.ts";
@@ -44,7 +44,7 @@ function cleaned(stream: AssistantMessageEventStream, key: string | undefined): 
 	return out;
 }
 
-export async function veniceRequests(): Promise<Provider> {
+export async function veniceRequests(lookup?: ImageModelLookup): Promise<Provider> {
 	const chat = withVeniceRequestDefaults(openAICompletionsApi(), clampThinkingLevel);
 	// Pi Roam doesn't expose a System One client directly; reuse pi-ai's TypeSafe provider (which honors model.baseUrl).
 	const systemOne = await loadProvider("typesafe");
@@ -58,7 +58,7 @@ export async function veniceRequests(): Promise<Provider> {
 		streamSimple: (model, context, options) => cleaned(chat.streamSimple(model, context, options), options?.apiKey),
 		generateImages: async (model, context, options) => {
 			// A Keyring remembers its active key. Keep it no longer than this request.
-			const result = await veniceImages(new Keyring()).generateImages(model, context, options);
+			const result = await veniceImages(new Keyring(), lookup).generateImages(model, context, options);
 			return result.errorMessage === undefined
 				? result
 				: { ...result, errorMessage: withoutKey(result.errorMessage, options?.apiKey) };

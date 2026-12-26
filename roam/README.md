@@ -21,8 +21,10 @@ generation tools in Pi Roam with your own Venice API key.
 - **One key per provider:** For a second key, add a second Venice AI provider. There is no automatic failover
   if a key runs out of balance.
 - **Venice tools** add web search, page scraping, and image generation for any chat model. They are enabled
-  by default and billed to the nearest Venice AI provider available to the session (~$0.01 per search or page,
-  $0.01–$1 per image). Disable or override them in a place's Settings.
+  by default (matching Pi Roam's built-in Model tools, and exposing prices and cheaper quality tiers) and
+  billed to the nearest Venice AI provider available to the session (~$0.01 per search or page, $0.01–$1
+  per image). Disable or override them in a place's Settings, and consider setting consumption limits on your
+  API key in [venice.ai](https://venice.ai/settings/api) when sharing a provider with a place.
 - **Pi Roam's built-in Model tools** can also generate images with Venice and are enabled by default. They
   don't show prices to agents and always use a model's default quality, which can be the most expensive tier.
   To use only the Venice image tool, turn off **Generate images** in Model tools.

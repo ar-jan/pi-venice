@@ -1,9 +1,11 @@
 /** The plugin on a session's worker: request code for the provider's models, and the Venice tools. */
-import { contribute, defineFacet } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, contribute, defineFacet, withAbortSignal } from "@earendil-works/pi-roam/v1";
+import type { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { MachineUploads } from "@earendil-works/pi-roam/v1/worker/environments";
 import { switchedTools, switchesTools, thingHarness } from "@earendil-works/pi-roam/v1/worker/harness";
-import { ModelProviderCode, TypedModels } from "@earendil-works/pi-roam/v1/worker/providers";
+import { ModelProviderCode, type TypedModelAccess, TypedModels } from "@earendil-works/pi-roam/v1/worker/providers";
+import type { ImageModelLookup, VeniceImageModel } from "../core/images.ts";
 import { VENICE_TOOLS, VENICE_TOOLS_NAME, VeniceProvider, VeniceTools } from "./contract.ts";
 import { veniceImageTools } from "./image-tools.ts";
 import { venicePlugin } from "./plugin.ts";
@@ -12,11 +14,24 @@ import { veniceRequests } from "./requests.ts";
 import { veniceWebTools } from "./web-tools.ts";
 
 export default defineFacet((host, self) => {
-	self.contribute(ModelProviderCode, [{ kind: VeniceProvider.name, load: veniceRequests }]);
+	let getTyped: () => TypedModelAccess | undefined = () => undefined;
+	const lookupReplacement: ImageModelLookup = async (id, model, signal) => {
+		const provider = (model as VeniceImageModel & { readonly veniceProvider?: ProviderId }).veniceProvider;
+		const access = getTyped();
+		if (provider === undefined || access === undefined) return undefined;
+		const context = signal === undefined ? BACKGROUND_CONTEXT : withAbortSignal(signal, BACKGROUND_CONTEXT);
+		try {
+			return (await access.model(provider, id as ModelId, "image", context)) as VeniceImageModel;
+		} catch {
+			return undefined;
+		}
+	};
+	self.contribute(ModelProviderCode, [{ kind: VeniceProvider.name, load: () => veniceRequests(lookupReplacement) }]);
 
 	// An object of its own: a facet's setup can't read registries.
 	contribute(host, venicePlugin.id("tools-part"), (object) => {
 		const typed = object.registry(TypedModels);
+		getTyped = () => typed.value;
 		const uploads = object.registry(MachineUploads);
 		const { session } = object.registry(WorkerRuntime).value;
 		let held: HeldProvider | undefined;

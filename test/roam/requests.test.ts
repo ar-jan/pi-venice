@@ -116,6 +116,32 @@ describe("requests to Venice from a session", () => {
 		);
 	});
 
+	it("prices a replacement image model using this provider's saved catalog", async () => {
+		const tool = "pi__model_tools__tools__generate_images";
+		const spent = async () =>
+			(await (await w.harness.harness(context)).durable.usage(context)).tools[tool]?.cost.total ?? 0;
+		const before = await spent();
+		await answering(
+			({ path }) =>
+				path === "image/generate"
+					? new Response(ONE_PIXEL_PNG, {
+							headers: {
+								"content-type": "image/png",
+								"x-venice-model-id": "fancy-image",
+							},
+						})
+					: undefined,
+			async () => {
+				const made = await w.script(
+					generate('model: "z-image-turbo", input: [{ type: "text", text: "a dot" }]'),
+				);
+				assert.equal(made.stop, "stop", made.error);
+			},
+		);
+		// fancy-image's default 1K/high tier is $0.26 (z-image-turbo was $0.01).
+		assert.equal(((await spent()) - before).toFixed(4), "0.2600");
+	});
+
 	it("never moves on to the server owner's key, and keeps the key out of the error", async () => {
 		const from = w.venice.requests.length;
 		await answering(

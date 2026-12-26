@@ -194,7 +194,11 @@ const VENICE_OPTIONS: Record<keyof VeniceImageOptions, { scope: "shared" | "gene
 	embed_exif_metadata: { scope: "generate", check: isBoolean },
 };
 
-type Lookup = (id: string) => VeniceImageModel | undefined;
+export type ImageModelLookup = (
+	id: string,
+	model: VeniceImageModel,
+	signal?: AbortSignal,
+) => VeniceImageModel | undefined | Promise<VeniceImageModel | undefined>;
 
 // =============================================================================
 // Catalog metadata
@@ -705,16 +709,17 @@ function decodeHeader(value: string): string {
 	}
 }
 
-function resolveServedModel(
+async function resolveServedModel(
 	headers: Headers,
 	model: VeniceImageModel,
-	lookup: Lookup,
-): { served: string; priced: VeniceImageModel | undefined } {
+	lookup: ImageModelLookup,
+	signal?: AbortSignal,
+): Promise<{ served: string; priced: VeniceImageModel | undefined }> {
 	// A scheduled model advertises its successor too, but only a retired model is remapped.
 	const replacement = header(headers, "x-venice-deprecated-replacement");
 	const remapped = header(headers, "x-venice-deprecated") === "true" && !headers.has("sunset") && !headers.has("deprecation");
 	const served = header(headers, "x-venice-model-id") ?? (remapped ? replacement : undefined) ?? model.id;
-	return { served, priced: served === model.id ? model : lookup(served) };
+	return { served, priced: served === model.id ? model : await lookup(served, model, signal) };
 }
 
 /** Price from the payload actually sent (a provider hook can replace it), without guessing for another model. */
@@ -768,15 +773,16 @@ function appendResponseNotices(
 async function readImage(
 	response: Response,
 	model: VeniceImageModel,
-	lookup: Lookup,
+	lookup: ImageModelLookup,
 	payload: unknown,
+	signal?: AbortSignal,
 ): Promise<AssistantImages> {
 	const result = baseResult(model);
 	const headers = response.headers;
 	const id = header(headers, "x-inference-request-id") ?? header(headers, "x-request-id");
 	if (id) result.responseId = id;
 
-	const { served, priced } = resolveServedModel(headers, model, lookup);
+	const { served, priced } = await resolveServedModel(headers, model, lookup, signal);
 	const sent = isPlainObject(payload) ? payload : {};
 	const singleUsage = estimateSentUsage(priced, model.id, sent, 1);
 	if (!response.ok) {
@@ -826,7 +832,7 @@ async function readImage(
 }
 
 /** One billed request, retried only for 402 key rotation. */
-export function veniceImages(keyring: Keyring, lookup: Lookup = () => undefined): ProviderImages {
+export function veniceImages(keyring: Keyring, lookup: ImageModelLookup = () => undefined): ProviderImages {
 	return {
 		async generateImages(model, context, options = {}) {
 			try {
@@ -856,7 +862,7 @@ export function veniceImages(keyring: Keyring, lookup: Lookup = () => undefined)
 						try {
 							await attempt.onResponse?.({ status: response.status, headers: Object.fromEntries(response.headers) }, model);
 							signal.throwIfAborted();
-							return await readImage(response, model, lookup, payload);
+							return await readImage(response, model, lookup, payload, signal);
 						} finally {
 							if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
 						}
