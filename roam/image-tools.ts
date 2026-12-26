@@ -130,6 +130,7 @@ function image(source: ImageToolSource) {
 		subject: writtenImages,
 		execute: async (args, api, context) => {
 			const { prompt, model: asked, images: inputs = [], output_path, format, style_references = [], ...options } = args;
+			if (!prompt.trim()) throw new Error("A text prompt is required");
 			const { env } = api;
 			if (env === undefined) {
 				throw new PluginError(

@@ -12,7 +12,7 @@ import { isModelType, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { CredentialFlows, saveSignInCredential } from "@earendil-works/pi-roam/v1/server/auth";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { ModelDefinitions, setPromptCache, typedModelInfo } from "@earendil-works/pi-roam/v1/server/providers";
-import { Account, Login, modelsOf, ProviderSettings, SavedCatalog, serveAccount } from "./account.ts";
+import { Account, Login, modelsOf, SavedCatalog, serveAccount } from "./account.ts";
 import {
 	VENICE_NAME,
 	VENICE_PROVIDER_TYPE,
@@ -92,7 +92,7 @@ export default defineFacet((host, self) => {
 	thingServer(host, VeniceProvider, {
 		// Lets device policy restrict who makes one, as for the built-in providers.
 		policy: { restrict: {} },
-		values: [Login, ProviderSettings, SavedCatalog, PromptCacheSettings],
+		values: [Login, SavedCatalog, PromptCacheSettings],
 		making: async ({ thing, input, by }, ctx) => {
 			const { token } = await saveSignInCredential(
 				{ person: personOf(by), attempt: input.attempt, flow: FLOW, thing, binding: "unbound" },

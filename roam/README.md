@@ -75,5 +75,5 @@ return made.images;
   scrape, so Pi doesn't count it.
 - An interrupted search, scrape or image is not run again after a restart: it may have been billed.
 - `image` never overwrites a file. An image that can't be saved where it was asked for goes to the session's uploads
-  folder. On remote machines a named output needs hard links and `/bin/ln -T`; otherwise it goes to uploads.
+  folder.
 - Environment variables such as `VENICE_API_KEY` are not read: they belong to whoever runs the server.

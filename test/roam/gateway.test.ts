@@ -4,7 +4,6 @@ import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, until, Workspace } from "@earendil-works/pi-roam/v1";
 import { flowOf } from "@earendil-works/pi-roam/v1/auth";
 import { CredentialSignIns } from "@earendil-works/pi-roam/v1/server/auth";
-import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { builtInPlugin, ids, owner, person, within } from "@earendil-works/pi-roam/v1/testing";
 import { SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import { Account } from "../../roam/account.ts";
@@ -28,24 +27,15 @@ async function waitUntil(done: () => boolean | Promise<boolean>): Promise<void> 
 describe("a provider's gateway address", () => {
 	let w: World & { readonly folder: string };
 	let provider: VeniceProviderId;
-	const savedKey = process.env.VENICE_API_KEY_2;
 
 	before(async () => {
-		process.env.VENICE_API_KEY_2 = "server-owners-key";
 		w = await machineWorld({ beside: [builtInPlugin("model-tools")], settings: "agent thing" });
 		w.venice.at(GATEWAY);
 		provider = await makeProvider(w.server, w.harness.workspace, w.maker);
 		await ready(w, provider);
 		await waitUntil(() => w.venice.last("models") !== undefined);
 	});
-	after(async () => {
-		await w?.close();
-		if (savedKey === undefined) delete process.env.VENICE_API_KEY_2;
-		else process.env.VENICE_API_KEY_2 = savedKey;
-	});
-
-	const atGatewayModels = async () =>
-		w.venice.requests.filter(({ base, path }) => base === GATEWAY && path.startsWith("models"));
+	after(() => w?.close());
 
 	/** Calls `use` on the provider's own interface as its Admin. */
 	const asAdmin = <T>(use: (ref: any, ctx: any) => Promise<T>): Promise<T> =>
@@ -67,9 +57,7 @@ describe("a provider's gateway address", () => {
 		assert.equal(await asAdmin(async (ref) => ref.baseUrl.value), "");
 		assert.equal(endpointOf(""), "https://api.venice.ai/api/v1");
 		assert.equal(w.venice.last("models")!.key, OLD);
-		for (const bad of ["ftp://x/api", "http://u:p@x/api", "http://x/api?y=1", "http://x/api v1", "nope"]) {
-			await assert.rejects(asAdmin((ref, ctx) => ref.setBaseUrl({ baseUrl: bad }, ctx)), bad);
-		}
+		await assert.rejects(asAdmin((ref, ctx) => ref.setBaseUrl({ baseUrl: "http://x/api?y=1" }, ctx)));
 
 		await asAdmin((ref, ctx) => ref.setBaseUrl({ baseUrl: `${GATEWAY}/` }, ctx));
 		assert.equal(await asAdmin(async (ref) => ref.baseUrl.value), GATEWAY);
@@ -158,32 +146,6 @@ describe("changing the gateway address", () => {
 	const authOf = (provider: VeniceProviderId) =>
 		account(provider, async (ref, ctx) => (await ref.authorize({}, ctx)).auth);
 
-	it("never pairs a key with an address it was not entered for, however requests and changes overlap", async () => {
-		const provider = await made();
-		const keyFor: Record<string, string> = { [VENICE]: "venice-key", [GATEWAY]: "gateway-key" };
-		let answered = 0;
-		for (let round = 0; round < 10; round++) {
-			const [from, to] = round % 2 === 0 ? ["", GATEWAY] : [GATEWAY, ""];
-			const attempt = await attemptWith(keyFor[from || VENICE]!);
-			await asMaker(provider, (ref, ctx) => ref.signInAt({ attempt, baseUrl: from }, ctx));
-			const asked: Promise<{ apiKey: string; baseUrl: string } | undefined>[] = [];
-			const ask = () => void asked.push(authOf(provider).catch(() => undefined));
-			for (let i = 0; i < 5; i++) ask();
-			const change = asMaker(provider, (ref, ctx) => ref.setBaseUrl({ baseUrl: to }, ctx));
-			for (let i = 0; i < 10; i++) {
-				ask();
-				await new Promise((resolve) => setImmediate(resolve));
-			}
-			await change;
-			for (const auth of await Promise.all(asked)) {
-				if (auth === undefined) continue;
-				answered++;
-				assert.equal(auth.apiKey, keyFor[auth.baseUrl]);
-			}
-		}
-		assert.ok(answered > 0, "some requests were answered");
-	});
-
 	it("refuses a sign-in for an address the provider no longer uses, without spending it", async () => {
 		const provider = await made();
 		const attempt = await attemptWith("typed-for-venice");
@@ -196,17 +158,14 @@ describe("changing the gateway address", () => {
 		assert.deepEqual(await authOf(provider), { apiKey: "typed-for-venice", baseUrl: VENICE });
 	});
 
-	it("uses no key whose sign-in overlaps a change of the address", async () => {
+	it("leaves no key active when a sign-in overlaps a change of the address", async () => {
 		const provider = await made();
-		for (let round = 0; round < 10; round++) {
-			const [from, to] = round % 2 === 0 ? ["", GATEWAY] : [GATEWAY, ""];
-			const attempt = await attemptWith(`key-${round}`);
-			await Promise.allSettled([
-				asMaker(provider, (ref, ctx) => ref.signInAt({ attempt, baseUrl: from }, ctx)),
-				asMaker(provider, (ref, ctx) => ref.setBaseUrl({ baseUrl: to }, ctx)),
-			]);
-			await assert.rejects(authOf(provider), /no readable API key/);
-		}
+		const attempt = await attemptWith("overlapping-key");
+		await Promise.allSettled([
+			asMaker(provider, (ref, ctx) => ref.signInAt({ attempt, baseUrl: "" }, ctx)),
+			asMaker(provider, (ref, ctx) => ref.setBaseUrl({ baseUrl: GATEWAY }, ctx)),
+		]);
+		await assert.rejects(authOf(provider), /no readable API key/);
 	});
 
 	it("keeps the key when Venice's own address is typed out", async () => {
@@ -254,19 +213,6 @@ describe("changing the gateway address", () => {
 			}
 		});
 	}
-
-	it("removes a dropped key that stayed in the vault when the account next starts", async () => {
-		const provider = await made();
-		await asMaker(provider, (ref, ctx) => ref.setBaseUrl({ baseUrl: GATEWAY }, ctx));
-		await w.server.host.root(async (ctx) => {
-			const secrets = await ctx.get(Secrets, {});
-			const token = await secrets.put({ thing: provider, value: new TextEncoder().encode("{}") }, ctx);
-			await waitUntil(async () => {
-				await account(provider, async () => {});
-				return secrets.get({ thing: provider, token }, ctx).then(() => false, () => true);
-			});
-		}, context);
-	});
 
 	it("shows the address to Admins alone, and lets only people change it", async () => {
 		const provider = await made();

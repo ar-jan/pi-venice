@@ -3,8 +3,6 @@ import { mkdir, readdir, readFile, truncate, writeFile } from "node:fs/promises"
 import { join } from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
-import { saveImages } from "../../roam/image-files.ts";
 import { json, KEY, machineWorld, makeProvider, PNG, ready, type World } from "./world.ts";
 
 const IMAGE = "pi_venice__tools__image";
@@ -110,6 +108,7 @@ describe("the Venice image tools", () => {
 		await writeFile(join(w.folder, "notes.txt"), "no image");
 		const sent = images();
 		for (const [args, why] of [
+			[{ prompt: "   " }, /text prompt is required/],
 			[{ prompt: "x", output_path: "taken.png" }, /already exists/],
 			[{ prompt: "x", output_path: "a.gif" }, /must end in/],
 			[{ prompt: "x", output_path: "a.png", format: "webp" }, /is a png file but format is webp/],
@@ -150,31 +149,6 @@ describe("the Venice image tools", () => {
 		assert.match(await w.failing(make({ ...edit, images: [file], quality: "low" })), /32 MiB/);
 		assert.deepEqual(sent(), []);
 	});
-
-	for (const remote of [false, true]) {
-		it(`keep both images when concurrent ${remote ? "remote" : "local"} saves race for one path`, async (t) => {
-			if (remote && process.platform !== "linux") return t.skip("requires /bin/ln -T");
-			const env = new NodeExecutionEnv({ cwd: w.folder });
-			if (remote) Object.defineProperty(env, "id", { value: "test:remote" });
-			const folder = join(w.folder, remote ? "remote" : "local");
-			const wanted = join(folder, "same name.png");
-			const outputs = ["one", "two"];
-			const save = (text: string) =>
-				saveImages(
-					env,
-					[{ type: "image", mimeType: "image/png", data: Buffer.from(text).toString("base64") }],
-					[wanted],
-					async () => [w.folder, "uploads"],
-					context,
-				);
-			const results = await Promise.all(outputs.map(save));
-			const paths = results.map(({ saved }) => saved[0].path!);
-			assert.equal(paths.filter((path) => path === wanted).length, 1);
-			assert.equal(results.flatMap(({ notices }) => notices).length, 1);
-			assert.deepEqual(await Promise.all(paths.map((path) => readFile(path, "utf8"))), outputs);
-			assert.deepEqual(await readdir(folder), ["same name.png"]);
-		});
-	}
 
 	it("keep a paid image that can't go where it was asked", async () => {
 		await mkdir(join(w.folder, "late"));

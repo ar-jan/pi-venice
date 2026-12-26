@@ -54,19 +54,11 @@ setHost({ calculateCost, createAssistantMessageEventStream, getIdentityHeaders, 
 const REFRESH_MS = 4 * 60 * 60 * 1000;
 const RETRY_MS = 15 * 60 * 1000;
 
-/** The Secrets token of the key; empty before the first sign-in is saved. */
+/** The Secrets token of the key and the gateway address it was entered for (`""`: Venice's own). */
 export const Login = venicePlugin.thingValue(VeniceProvider, "login", {
 	version: 1,
-	/** `baseUrl`: the address the key was entered for, as `ProviderSettings` has it. It is used for no other. */
 	schema: obj({ token: str(), baseUrl: str() }),
 	empty: { token: "", baseUrl: "" },
-});
-
-/** The gateway requests go to; empty: Venice's own. */
-export const ProviderSettings = venicePlugin.thingValue(VeniceProvider, "settings", {
-	version: 1,
-	schema: obj({ baseUrl: str() }),
-	empty: { baseUrl: "" },
 });
 
 type SavedModels = { models: JsonValue[]; at: EpochMs };
@@ -122,33 +114,23 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 		({ provider }, self) => {
 			const login = Login.at(self, provider);
 			const saved = SavedCatalog.at(self, provider);
-			const settings = ProviderSettings.at(self, provider);
 			const secrets = self.get(Secrets, {});
 			/** The token whose key the vault lost. A new sign-in has another token. */
 			const lost = self.writable("");
 			const failure = self.writable<string | null>(null);
 			const schedule = new CheckSchedule();
+			/** Bumped whenever the key or gateway changes, so an overtaken refresh or clear never clobbers a newer catalog. */
+			let generation = 0;
+			let savedGen = 0;
 
-			/** The key to use with the address it was entered for; none while that isn't the address now. */
+			/** The active key and the address it was entered for, or none until someone signs in. */
 			const selected = () => {
-				const { token, baseUrl } = login.value.value;
-				return token === "" || baseUrl !== settings.value.value.baseUrl ? undefined : { token, baseUrl };
+				const current = login.value.value;
+				return current.token === "" ? undefined : current;
 			};
 			/** Removes a key nobody uses; one left behind goes when the account next starts. */
 			const forget = async (token: string, ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
 				if (token !== "") await secrets.remove({ thing: provider, token }, ctx).catch(() => {});
-			};
-			/** Drops a key entered for another address than the one now. */
-			const dropOtherKey = async (ctx: Ctx<PiRoamPrincipal>): Promise<void> => {
-				const { baseUrl } = settings.value.value;
-				let dropped = "";
-				await login.update((now) => {
-					dropped = "";
-					if (now.baseUrl === baseUrl) return now;
-					dropped = now.token;
-					return { token: "", baseUrl };
-				}, ctx);
-				await forget(dropped, ctx);
 			};
 
 			const readKey = async (token: string, context: Context): Promise<string> => {
@@ -171,7 +153,8 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 				}
 				// Once another key or address took over, this list and its failure say nothing about the provider, and the
 				// schedule is the new one's.
-				const replaced = () => selected()?.token !== used.token;
+				const gen = generation;
+				const replaced = () => gen !== generation || selected()?.token !== used.token;
 				const baseUrl = endpointOf(used.baseUrl);
 				let partial = false;
 				try {
@@ -193,7 +176,11 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 					// Saved with the address they were listed from; requests also take it from the auth.
 					const addressed = models.map((model) => ({ ...model, baseUrl }));
 					const definitions = usableModels(addressed.map(modelDefinition), "Venice") as unknown as JsonValue[];
-					await saved.update(() => ({ models: definitions, at: epochNow() }), ctx);
+					await saved.update((now) => {
+						if (replaced()) return now;
+						savedGen = gen;
+						return { models: definitions, at: epochNow() };
+					}, ctx);
 					if (replaced()) return;
 					failure.set(null);
 					schedule.dueIn(partial ? RETRY_MS : REFRESH_MS);
@@ -247,10 +234,7 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 			});
 
 			return {
-				signedIn: self.derive(
-					[login.value, settings.value, lost],
-					([{ token: now, baseUrl }, { baseUrl: address }, gone]) => now !== "" && baseUrl === address && now !== gone,
-				),
+				signedIn: self.derive([login.value, lost], ([{ token: now }, gone]) => now !== "" && now !== gone),
 				rows: modelRows(
 					self,
 					self.derive([saved.value], ([{ models }]): ModelInfo[] =>
@@ -267,7 +251,7 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 					at === NO_TIME ? { kind: "never" } : { kind: "refreshed", at },
 				),
 				definitions: async () => saved.value.value.models,
-				baseUrl: self.derive([settings.value], ([{ baseUrl }]) => baseUrl),
+				baseUrl: self.derive([login.value], ([{ baseUrl }]) => baseUrl),
 				setBaseUrl: async ({ baseUrl: asked }, ctx) => {
 					let next: string;
 					try {
@@ -277,35 +261,53 @@ export function serveAccount(host: FacetHost<PiRoamPrincipal>): void {
 							message: messages.message("baseUrlInvalid"),
 						});
 					}
-					if (next === settings.value.value.baseUrl) return next;
-					// From here on the stored key, entered for the old address, is used for nothing (`selected`).
-					await settings.update(() => ({ baseUrl: next }), ctx);
-					await saved.update(() => ({ models: [], at: NO_TIME }), ctx);
-					await dropOtherKey(ctx);
-					failure.set(null);
-					plan();
+					let dropped = "";
+					let changed = false;
+					let gen = generation;
+					// Dropping the key and changing the address happen in one transaction.
+					await login.update((now) => {
+						dropped = "";
+						changed = false;
+						if (now.baseUrl === next) return now;
+						changed = true;
+						dropped = now.token;
+						gen = ++generation;
+						return { token: "", baseUrl: next };
+					}, ctx);
+					if (!changed) return next;
+					await saved.update((now) => {
+						if (savedGen > gen) return now;
+						savedGen = gen;
+						return { models: [], at: NO_TIME };
+					}, ctx);
+					await forget(dropped, ctx);
+					if (gen === generation) {
+						failure.set(null);
+						plan();
+					}
 					return next;
 				},
 				checkAddress: async ({ baseUrl }) => {
-					if (baseUrl !== settings.value.value.baseUrl) throw addressChanged();
+					if (baseUrl !== login.value.value.baseUrl) throw addressChanged();
 					return null;
 				},
 				select: async ({ token, baseUrl }, ctx) => {
-					const moved = () => baseUrl !== settings.value.value.baseUrl;
-					if (!moved()) {
-						let previous = "";
-						await login.update((now) => {
-							previous = now.token;
-							return { token, baseUrl };
-						}, ctx);
-						await forget(previous, ctx);
-					}
-					// The address may also have changed while the key was being selected.
-					if (moved()) {
-						await dropOtherKey(ctx);
+					let previous = "";
+					let matched = false;
+					await login.update((now) => {
+						previous = "";
+						matched = false;
+						if (now.baseUrl !== baseUrl) return now;
+						matched = true;
+						previous = now.token;
+						generation++;
+						return { token, baseUrl };
+					}, ctx);
+					if (!matched) {
 						await forget(token, ctx);
 						throw addressChanged();
 					}
+					await forget(previous, ctx);
 					return null;
 				},
 				authorize: async (_args, ctx) => {

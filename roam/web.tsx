@@ -28,6 +28,7 @@ import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { ModelsRefreshedRow, ModelsRow } from "@earendil-works/pi-roam/v1/web/providers";
 import { toolCard } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
+import { baseUrlOf } from "./base-url.ts";
 import { VENICE_NAME, VENICE_TOOLS, VeniceProvider, VeniceTools } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { TOOL_CARDS } from "./tool-cards.tsx";
@@ -73,7 +74,14 @@ function Gateway({ configure }: { readonly configure: Access<typeof VeniceProvid
 	if (saved === undefined) return null;
 	const shown = draft ?? saved;
 	const trimmed = shown.trim();
-	const invalid = trimmed !== "" && !validAddress(trimmed);
+	let invalid = false;
+	if (trimmed !== "") {
+		try {
+			baseUrlOf(trimmed);
+		} catch {
+			invalid = true;
+		}
+	}
 	const dirty = trimmed !== saved;
 	const save = async () => {
 		if (!dirty || invalid || action.pending) return;
@@ -114,17 +122,6 @@ function Gateway({ configure }: { readonly configure: Access<typeof VeniceProvid
 			</Collapsible.Panel>
 		</Collapsible.Root>
 	);
-}
-
-/** Something that can be a gateway address: http(s), no spaces and no user name. The server checks it whole. */
-function validAddress(value: string): boolean {
-	if (/\s/.test(value)) return false;
-	try {
-		const url = new URL(value);
-		return (url.protocol === "http:" || url.protocol === "https:") && url.username === "" && url.password === "";
-	} catch {
-		return false;
-	}
 }
 
 /** Enters another key, for the address shown as it is entered. */

@@ -72,7 +72,7 @@ describe("the Venice provider's pages", () => {
 		await page.screen.findByText("The Venice model list could not be loaded.");
 	});
 
-	it("switches one Venice tool off, both on at first", async () => {
+	it("switches one Venice tool off, all on at first", async () => {
 		await fakeVenice();
 		const page = await componentPage({ as: "admin", facets: WEB });
 		const tools = await page.make(VeniceTools, { name: "Venice tools", input: { disabled: [] } });
@@ -90,11 +90,14 @@ describe("the Venice provider's pages", () => {
 
 	it("shows the files an image call saved", async () => {
 		const page = await componentPage({ as: "viewer", facets: WEB });
-		const call = { subject: { images: [{ path: "/work/art/dot.png" }, { mimeType: "image/png" }] } };
-		page.render(<MadeImages call={call as unknown as ItemCall} />);
+		const settled = { subject: { images: [{ path: "/work/art/dot.png" }, { mimeType: "image/png" }] } };
+		page.render(<MadeImages call={settled as unknown as ItemCall} />);
 		await page.screen.findByText("dot.png");
 		await page.screen.findByText("Generated with Venice");
 		assert.equal(document.querySelectorAll("[data-venice-image]").length, 1);
+		const live = { output: JSON.stringify({ images: [{ path: "/work/art/live.png", mimeType: "image/png" }] }) };
+		page.render(<MadeImages call={live as unknown as ItemCall} />);
+		await page.screen.findByText("live.png");
 	});
 
 	it("sets a gateway address, which drops the key until someone signs in again", async () => {

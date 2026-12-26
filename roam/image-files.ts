@@ -1,6 +1,5 @@
 /** Image files on the machine a conversation works on. */
 import { randomBytes } from "node:crypto";
-import { writeFile } from "node:fs/promises";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv, ImageContent } from "@earendil-works/pi-roam/v1/worker";
 import { FORMAT_EXTENSIONS, formatOfPath, type ImageFormat, MIME_FORMATS } from "../core/image-options.ts";
@@ -25,7 +24,7 @@ function typeOf(bytes: Uint8Array): string | undefined {
 	if (text.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
 	if (text.startsWith("\xff\xd8\xff")) return "image/jpeg";
 	if (text.startsWith("GIF8")) return "image/gif";
-	return text.startsWith("RIFF") && text.endsWith("WEBP") ? "image/webp" : undefined;
+	return text.length === 12 && text.startsWith("RIFF") && text.endsWith("WEBP") ? "image/webp" : undefined;
 }
 
 /** Check the whole batch before loading it, then read one file at a time, bounded by its checked size. */
@@ -97,36 +96,13 @@ async function assertFree(env: ExecutionEnv, path: string, context: Context): Pr
 
 export type SavedImage = { path?: string; mimeType: string };
 
-/** Publish to a new name only. ExecutionEnv.writeFile and renameFile both replace an existing file. */
+/** Writes an image to a new path, checking again before writing an explicit `output_path`. */
 async function writeNew(env: ExecutionEnv, path: string, image: ImageContent, upload: boolean, context: Context) {
 	const folder = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 	done(await env.createDir(folder, { recursive: true }, context), folder);
-	const bytes = Buffer.from(image.data, "base64");
-	// This device shares Node's file namespace, including when Pi uses its local daemon.
-	if (env.id === "node:local") {
-		await writeFile(path, bytes, { flag: "wx", signal: context.abortSignal });
-		return path;
-	}
-
-	// On a remote machine write inside a newly claimed directory. For an explicit name, publish
-	// with a hard link (no shell, no replacement, no following a destination directory). If the
-	// machine lacks ln -T or hard links, keep the image in uploads rather than risking a clobber.
-	const dir = done(await env.joinPath([folder, `venice-${randomBytes(12).toString("hex")}`], context), folder);
-	const staged = done(await env.joinPath([dir, path.slice(folder.length)], context), path);
-	done(await env.createDir(dir, { recursive: false }, context), dir);
-	let keep = false;
-	try {
-		done(await env.writeFile(staged, bytes, context), staged);
-		if (upload) {
-			keep = true;
-			return staged;
-		}
-		const result = done(await env.exec(["/bin/ln", "-T", staged, path], { timeout: 10 }, context), path);
-		if (result.exitCode !== 0) throw new Error(`Cannot exclusively create ${path} with ln -T`);
-		return path;
-	} finally {
-		if (!keep) await env.remove(dir, { recursive: true, force: true }, BACKGROUND_CONTEXT);
-	}
+	if (!upload) await assertFree(env, path, context);
+	done(await env.writeFile(path, Buffer.from(image.data, "base64"), context), path);
+	return path;
 }
 
 /**

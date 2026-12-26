@@ -18,14 +18,28 @@ type Verb = "Searching" | "Searched" | "Reading" | "Read" | "Generating" | "Gene
 function card(argument: string, running: Verb, done: Verb): ToolCard {
 	const label = (call: CardCall, verb: Verb): Label => {
 		const value = call.args.kind === "object" ? call.args.value[argument] : undefined;
-		return typeof value === "string"
+		return typeof value === "string" && value.trim() !== ""
 			? { kind: "tool", verb: messages.message(`card${verb}`, value), object: value }
 			: { kind: "tool", verb: messages.message(`card${verb}Nothing`) };
 	};
 	return { describe: (call) => label(call, done), running: (call) => label(call, running) };
 }
 
-/** The saved paths in a call's subject, all that a settled script keeps of it (stored data: checked). */
+/** The saved paths in a call's subject (settled script) or live output (running script). */
+function imagesOf(call: ItemCall): string[] {
+	if (call.subject?.images !== undefined) return pathsOf(call.subject.images);
+	if (call.output === undefined || call.output === "") return [];
+	try {
+		const answer: unknown = JSON.parse(call.output);
+		return answer !== null && typeof answer === "object" && "images" in answer
+			? pathsOf((answer as { images?: JsonValue }).images)
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+/** The `path` of each `{ path }` in `images` (stored data: checked). */
 function pathsOf(images: JsonValue | undefined): string[] {
 	if (!Array.isArray(images)) return [];
 	return images.flatMap((image) =>
@@ -37,7 +51,7 @@ function pathsOf(images: JsonValue | undefined): string[] {
 
 export function MadeImages({ call }: { readonly call: ItemCall }) {
 	const { t } = useMessages(messages);
-	const paths = pathsOf(call.subject?.images);
+	const paths = imagesOf(call);
 	if (paths.length === 0) return null;
 	return (
 		<Stack align="stretch" gap="xxSmall">
